@@ -1,74 +1,124 @@
-# Vince — Discord-like app
+# Vince
 
-Monorepo: React (Vite + TypeScript) frontend + NestJS (Prisma + PostgreSQL + Socket.IO) backend.
+Discord benzeri gerçek zamanlı sohbet uygulaması. Monorepo: React (Vite + TypeScript) frontend, NestJS (Prisma + PostgreSQL + Socket.IO) backend.
 
-## Structure
+## Teknoloji Stack
 
-- `apps/api` — NestJS API, Prisma, WebSocket
-- `apps/web` — React, Vite, Tailwind, shadcn/ui, Zustand, TanStack Query
+| Katman   | Teknolojiler |
+|----------|--------------|
+| **Frontend** | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, Zustand, TanStack Query |
+| **Backend**  | NestJS, Prisma, PostgreSQL, Socket.IO (WebSocket) |
+| **Monorepo** | npm workspaces, concurrently |
 
-## Prerequisites
+## Proje Yapısı
 
-- Node.js 20+
-- PostgreSQL (or use Prisma Postgres / Docker)
-- npm (or yarn/pnpm)
+```
+Vince/
+├── apps/
+│   ├── api/    # NestJS API, Prisma, WebSocket
+│   └── web/    # React SPA (Vite)
+├── docs/
+└── package.json
+```
 
-## Setup
+## Gereksinimler
 
-### 1. Install dependencies (from repo root)
+- **Node.js** 20+
+- **PostgreSQL** (yerel kurulum veya Prisma Postgres / Docker)
+- **npm** (veya yarn/pnpm)
+
+## Hızlı Başlangıç
+
+### 1. Bağımlılıkları yükle (repo kökünden)
 
 ```bash
 npm install
 ```
 
-### 2. Backend (API)
+### 2. Ortam değişkenleri
 
-```bash
-cd apps/api
-cp .env.example .env
-# Edit .env: set DATABASE_URL and JWT_SECRET
-npm run prisma:generate
-# When PostgreSQL is running: npm run prisma:migrate
-npm run dev
-```
+**Backend (`apps/api`):**
 
-API runs at **http://localhost:3000** (NestJS default).
+- `apps/api` içinde `.env` oluşturun.
+- Aşağıdaki değişkenleri tanımlayın:
 
-**Sprint 1 — Auth:** `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (Bearer token).
+  | Değişken      | Açıklama                    |
+  |---------------|-----------------------------|
+  | `DATABASE_URL` | PostgreSQL bağlantı URL'si  |
+  | `JWT_SECRET`   | JWT imza için gizli anahtar |
 
-**Sprint 2 — Servers, Channels, Messages:**  
-`POST/GET/PATCH/DELETE /servers`, `GET/POST /servers/:serverId/channels`, `PATCH/DELETE /channels/:id`, `GET/POST /channels/:channelId/messages`, `PATCH/DELETE /messages/:id`.  
-Messages list: `?limit=&cursor=` (cursor-based pagination). All require JWT; only server members can access.
-
-**Sprint 3 — WebSocket (Socket.IO):** Same origin as API (e.g. `http://localhost:3000`). Connect with JWT in `auth.token` or `Authorization: Bearer <token>`. Events: `channel:join` / `channel:leave` (payload: `{ channelId }`), `message:send` (payload: `{ channelId, content }`) → server broadcasts `message:new` with message; `typing:start` / `typing:stop` (payload: `{ channelId }`) → broadcast to other users in channel.
-
-**Sprint 4 — Frontend shell:** React Router (`/login`, `/register`, `/channels/:serverId?/:channelId?`), Zustand (selected server/channel, sidebar), TanStack Query (useMe, useServers, useChannels, useMessages). Layout: server sidebar, channel list, main area; protected routes; login/register forms (basic).
-
-### 3. Frontend (Web)
+**Frontend (`apps/web`):**
 
 ```bash
 cd apps/web
 cp .env.example .env
-# Optional: set VITE_API_URL and VITE_WS_URL if different from default
-npm run dev
 ```
 
-Web runs at **http://localhost:5173** (Vite default).
+İsteğe bağlı: `VITE_API_URL` ve `VITE_WS_URL` (varsayılan: `http://localhost:3000`).
 
-### From root (with workspaces)
+### 3. Veritabanı
 
 ```bash
-npm run dev:api   # start API
-npm run dev:web   # start web (in another terminal)
+cd apps/api
+npm run prisma:generate
+npm run prisma:migrate   # PostgreSQL çalışıyorken
 ```
 
-## Sprint plan
+### 4. Uygulamayı çalıştır
 
-- **Sprint 0** — Project scaffold (this setup)
-- **Sprint 1** — DB schema + Auth
-- **Sprint 2** — Servers, Channels, Messages API
-- **Sprint 3** — WebSocket real-time
-- **Sprint 4** — Frontend layout, state, routing
-- **Sprint 5** — Channel view, message list (react-virtuoso)
-- **Sprint 6** — Real-time on frontend
-- **Sprint 7** — Forms, polish
+**Tek komutla (API + Web birlikte):**
+
+```bash
+npm start
+```
+
+**Veya ayrı terminallerde:**
+
+```bash
+npm run dev:api   # API → http://localhost:3000
+npm run dev:web   # Web → http://localhost:5173
+```
+
+- **API:** http://localhost:3000  
+- **Web:** http://localhost:5173  
+
+## API Özeti
+
+- **Auth:** `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (Bearer token)
+- **Sunucular:** `POST/GET/PATCH/DELETE /servers`
+- **Kanallar:** `GET/POST /servers/:serverId/channels`, `PATCH/DELETE /channels/:id`
+- **Mesajlar:** `GET/POST /channels/:channelId/messages`, `PATCH/DELETE /messages/:id` (cursor: `?limit=&cursor=`)
+- **Davetler:** Sunucu davet linki ile katılım
+
+Tüm ilgili endpoint’ler JWT gerektirir; sadece sunucu üyeleri erişebilir.
+
+## WebSocket (Socket.IO)
+
+- Bağlantı: API ile aynı origin (örn. `http://localhost:3000`)
+- Kimlik doğrulama: `auth.token` veya `Authorization: Bearer <token>`
+- **Event’ler:** `channel:join` / `channel:leave` (`channelId`), `message:send` → `message:new`, `typing:start` / `typing:stop`
+
+## Build
+
+```bash
+npm run build        # API + Web birlikte
+npm run build:api    # Sadece API
+npm run build:web    # Sadece Web
+```
+
+## Sprint Planı
+
+| Sprint | İçerik |
+|--------|--------|
+| 0 | Proje iskeleti |
+| 1 | Veritabanı şeması + Auth |
+| 2 | Servers, Channels, Messages API |
+| 3 | WebSocket gerçek zamanlı |
+| 4 | Frontend layout, state, routing |
+| 5 | Kanal görünümü, mesaj listesi (react-virtuoso) |
+| 6 | Gerçek zamanlı entegrasyon (frontend) |
+| 7 | Formlar ve son rötuşlar |
+
+## Lisans
+
+MIT
