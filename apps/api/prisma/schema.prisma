@@ -1,0 +1,97 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ServerMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  username     String
+  avatarUrl    String?  @map("avatar_url")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  ownedServers        Server[]        @relation("ServerOwner")
+  serverMembers       ServerMember[]
+  messages            Message[]
+  serverInvitesCreated ServerInvite[] @relation("InviteCreator")
+}
+
+model Server {
+  id        String   @id @default(cuid())
+  name      String
+  imageUrl  String?  @map("image_url")
+  ownerId   String   @map("owner_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  owner    User           @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members  ServerMember[]
+  channels Channel[]
+  invites  ServerInvite[]
+}
+
+model ServerMember {
+  serverId String          @map("server_id")
+  userId   String          @map("user_id")
+  role     ServerMemberRole @default(MEMBER)
+  joinedAt DateTime        @default(now()) @map("joined_at")
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([serverId, userId])
+}
+
+model ServerInvite {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  serverId    String    @map("server_id")
+  createdById String    @map("created_by_id")
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  server    Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  createdBy User   @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+}
+
+model Channel {
+  id        String      @id @default(cuid())
+  serverId  String      @map("server_id")
+  name      String
+  type      ChannelType @default(TEXT)
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  server   Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  messages Message[]
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  channelId String   @map("channel_id")
+  authorId  String   @map("author_id")
+  content   String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  author  User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}

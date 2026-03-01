@@ -1,0 +1,181 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type { AuthResponse, Message, MessagesResponse } from './types';
+import { apiFetch, clearToken, setToken } from './client';
+
+// Auth
+export function useMe() {
+  return useQuery({
+    queryKey: ['me'],
+    queryFn: () => apiFetch<{ user: { id: string; email: string; username: string; avatarUrl: string | null } }>('/auth/me'),
+    retry: false,
+  });
+}
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { email: string; password: string }) =>
+      apiFetch<AuthResponse>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (data) => {
+      setToken(data.access_token);
+      qc.setQueryData(['me'], { user: data.user });
+    },
+  });
+}
+
+export function useRegister() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { email: string; username: string; password: string }) =>
+      apiFetch<AuthResponse>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (data) => {
+      setToken(data.access_token);
+      qc.setQueryData(['me'], { user: data.user });
+    },
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return () => {
+    clearToken();
+    qc.removeQueries({ queryKey: ['me'] });
+    qc.clear();
+  };
+}
+
+// Servers
+export function useServers() {
+  return useQuery({
+    queryKey: ['servers'],
+    queryFn: () => apiFetch<unknown[]>('/servers'),
+  });
+}
+
+export function useCreateServer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; imageUrl?: string }) =>
+      apiFetch<unknown>('/servers', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['servers'] });
+    },
+  });
+}
+
+export function useServer(serverId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['servers', serverId],
+    queryFn: () => apiFetch<unknown>(`/servers/${serverId}`),
+    enabled: Boolean(serverId && enabled),
+  });
+}
+
+// Channels
+export function useChannels(serverId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['servers', serverId, 'channels'],
+    queryFn: () =>
+      apiFetch<unknown[]>(`/servers/${serverId}/channels`),
+    enabled: Boolean(serverId && enabled),
+  });
+}
+
+export function useCreateChannel(serverId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; type?: 'TEXT' | 'VOICE' }) =>
+      apiFetch<unknown>(`/servers/${serverId}/channels`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      if (serverId) {
+        qc.invalidateQueries({ queryKey: ['servers', serverId, 'channels'] });
+      }
+    },
+  });
+}
+
+// Invites
+export function useCreateInvite(serverId: string | undefined) {
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ code: string }>(
+        `/servers/${serverId}/invites`,
+        { method: 'POST' },
+      ),
+  });
+}
+
+export function useInvitePreview(code: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['invites', code],
+    queryFn: () =>
+      apiFetch<{ serverId: string; serverName: string; imageUrl?: string }>(
+        `/invites/${code}`,
+      ),
+    enabled: Boolean(code && enabled),
+    retry: false,
+  });
+}
+
+export function useJoinInvite(code: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string }>(`/invites/${code}/join`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['servers'] });
+    },
+  });
+}
+
+// Messages (infinite, cursor-based)
+export function useMessages(
+  channelId: string | undefined,
+  options: { limit?: number } = {},
+  enabled = true,
+) {
+  const { limit = 50 } = options;
+  return useInfiniteQuery({
+    queryKey: ['channels', channelId, 'messages', limit],
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      if (pageParam) params.set('cursor', pageParam);
+      const q = params.toString();
+      return apiFetch<MessagesResponse>(
+        `/channels/${channelId}/messages?${q}`,
+      );
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.nextCursor : undefined),
+    initialPageParam: undefined as string | undefined,
+    enabled: Boolean(channelId && enabled),
+  });
+}
+
+export function useSendMessage(channelId: string | undefined) {
+  return useMutation({
+    mutationFn: (content: string) =>
+      apiFetch<Message>(
+        `/channels/${channelId}/messages`,
+        { method: 'POST', body: JSON.stringify({ content }) },
+      ),
+    // Cache is updated via socket message:new (Sprint 6)
+  });
+}
