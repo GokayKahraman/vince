@@ -284,7 +284,7 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     const onVoiceSignal = async (payload: {
       channelId: string;
       fromUserId: string;
-      signal: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit };
+      signal: { type: string; sdp?: string; candidate?: RTCIceCandidateInit };
     }) => {
       if (payload.channelId !== channelId || payload.fromUserId === myUserId) return;
       let pc = peersRef.current.get(payload.fromUserId);

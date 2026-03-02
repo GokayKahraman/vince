@@ -4,14 +4,14 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import type { AuthResponse, Message, MessagesResponse } from './types';
+import type { AuthResponse, Message, MessagesResponse, User } from './types';
 import { apiFetch, clearToken, setToken } from './client';
 
 // Auth
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
-    queryFn: () => apiFetch<{ user: { id: string; email: string; username: string; avatarUrl: string | null } }>('/auth/me'),
+    queryFn: () => apiFetch<{ user: User }>('/auth/me'),
     retry: false,
   });
 }
@@ -53,6 +53,47 @@ export function useLogout() {
     qc.removeQueries({ queryKey: ['me'] });
     qc.clear();
   };
+}
+
+export function useUpdateProfile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { email: string; username: string }) =>
+      apiFetch<{ user: User }>('/auth/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(['me'], data);
+    },
+  });
+}
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (body: { currentPassword: string; newPassword: string }) =>
+      apiFetch<{ success: true }>('/auth/password', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+  });
+}
+
+export function useUploadAvatar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => {
+      const formData = new FormData();
+      formData.append('avatar', file);
+      return apiFetch<{ user: User }>('/auth/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['me'], data);
+    },
+  });
 }
 
 // Servers

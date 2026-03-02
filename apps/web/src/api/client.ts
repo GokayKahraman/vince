@@ -22,19 +22,20 @@ export async function apiFetch<T>(
   fetch('http://127.0.0.1:7468/ingest/03ef42e8-0084-497f-adf6-681c1c1c3adf',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'2b1257'},body:JSON.stringify({sessionId:'2b1257',location:'client.ts:apiFetch',message:'apiFetch start',data:{path,url,baseUrl,viteEnv:typeof import.meta.env.VITE_API_URL},timestamp:Date.now(),hypothesisId:'A'})}).catch(()=>{});
   // #endregion
   const token = getToken();
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   let res: Response;
   try {
     res = await fetch(url, {
       ...options,
       headers: {
-        'Content-Type': 'application/json',
+        ...(!isFormData && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
         ...options.headers,
       },
     });
   } catch (e) {
-    // #region agent log
     const err = e as Error;
+    // #region agent log
     fetch('http://127.0.0.1:7468/ingest/03ef42e8-0084-497f-adf6-681c1c1c3adf',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'2b1257'},body:JSON.stringify({sessionId:'2b1257',location:'client.ts:apiFetch',message:'fetch threw',data:{url,name:err?.name,message:err?.message},timestamp:Date.now(),hypothesisId:'B_C_E'})}).catch(()=>{});
     // #endregion
     throw e;

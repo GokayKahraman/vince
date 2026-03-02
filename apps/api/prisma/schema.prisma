@@ -25,8 +25,10 @@ model User {
   id           String   @id @default(cuid())
   email        String   @unique
   passwordHash String   @map("password_hash")
-  username     String
+  username     String   @unique
   avatarUrl    String?  @map("avatar_url")
+  avatarBytes  Bytes?   @map("avatar_bytes")
+  avatarMime   String?  @map("avatar_mime")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 

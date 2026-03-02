@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import sharp from 'sharp';
 import { PrismaService } from '../prisma.service.js';
 
 export interface JwtPayload {
@@ -20,6 +22,7 @@ export interface AuthResponse {
 @Injectable()
 export class AuthService {
   private readonly saltRounds = 10;
+  private readonly maxAvatarSizeBytes = 1024 * 1024;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -50,6 +53,12 @@ export class AuthService {
           email,
           username,
           passwordHash,
+        },
+        select: {
+          id: true,
+          email: true,
+          username: true,
+          avatarUrl: true,
         },
       });
 
@@ -82,7 +91,16 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<AuthResponse> {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+        passwordHash: true,
+      },
+    });
     if (!user) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -96,9 +114,136 @@ export class AuthService {
   async validateBySub(sub: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: sub },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+      },
     });
     if (!user) return null;
     return this.toPublicUser(user);
+  }
+
+  async updateProfile(userId: string, email: string, username: string) {
+    const byEmail = await this.prisma.user.findFirst({
+      where: {
+        email,
+        id: { not: userId },
+      },
+      select: { id: true },
+    });
+    if (byEmail) {
+      throw new ConflictException('Email already registered');
+    }
+
+    const byUsername = await this.prisma.user.findFirst({
+      where: {
+        username,
+        id: { not: userId },
+      },
+      select: { id: true },
+    });
+    if (byUsername) {
+      throw new ConflictException('Username already taken');
+    }
+
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { email, username },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+      },
+    });
+
+    return { user: this.toPublicUser(user) };
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        passwordHash: true,
+      },
+    });
+    if (!user) {
+      throw new UnauthorizedException();
+    }
+
+    const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isValid) {
+      throw new UnauthorizedException('Current password is invalid');
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, this.saltRounds);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash },
+      select: { id: true },
+    });
+
+    return { success: true as const };
+  }
+
+  async updateAvatar(
+    userId: string,
+    file: { buffer: Buffer; mimetype: string; size: number } | undefined,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Avatar file is required');
+    }
+    if (file.size > this.maxAvatarSizeBytes) {
+      throw new BadRequestException('Avatar must be 1MB or smaller');
+    }
+    if (!file.mimetype.startsWith('image/')) {
+      throw new BadRequestException('Only image files are allowed');
+    }
+    if (file.mimetype === 'image/gif') {
+      throw new BadRequestException('GIF avatars are not allowed');
+    }
+
+    let metadata: sharp.Metadata;
+    try {
+      metadata = await sharp(file.buffer).metadata();
+    } catch {
+      throw new BadRequestException('Invalid image file');
+    }
+    if (metadata.format === 'gif') {
+      throw new BadRequestException('GIF avatars are not allowed');
+    }
+
+    const avatarBytes = await sharp(file.buffer)
+      .rotate()
+      .webp({ lossless: true })
+      .toBuffer();
+    if (avatarBytes.length > this.maxAvatarSizeBytes) {
+      throw new BadRequestException(
+        'Avatar is too large after compression. Use a smaller image.',
+      );
+    }
+
+    const avatarMime = 'image/webp';
+    const avatarUrl = `data:${avatarMime};base64,${avatarBytes.toString('base64')}`;
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        avatarBytes: new Uint8Array(avatarBytes),
+        avatarMime,
+        avatarUrl,
+      },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+      },
+    });
+
+    return { user: this.toPublicUser(user) };
   }
 
   private buildResponse(user: {
