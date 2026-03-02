@@ -19,12 +19,25 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
   const [participants, setParticipants] = useState<VoiceParticipant[]>([]);
   const [isJoined, setIsJoined] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [isDeafened, setIsDeafened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState(false);
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const speakingIntervalRef = useRef<number | null>(null);
+  const isSpeakingRef = useRef(false);
+
+  const emitVoiceStatus = useCallback(
+    (next: { isMuted?: boolean; isDeafened?: boolean; isSpeaking?: boolean }) => {
+      if (!channelId || !socket?.connected) return;
+      socket.emit('voice:status', { channelId, ...next });
+    },
+    [channelId, socket]
+  );
 
   const createPeerConnection = useCallback(
     (userId: string, channelId: string) => {
@@ -76,9 +89,13 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       localStreamRef.current = stream;
+      setIsMuted(false);
+      setIsDeafened(false);
+      isSpeakingRef.current = false;
       joinChannel(channelId);
       socket.emit('voice:join', { channelId });
       setIsJoined(true);
+      emitVoiceStatus({ isMuted: false, isDeafened: false, isSpeaking: false });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Mikrofon erişimi alınamadı.'
@@ -86,10 +103,12 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     } finally {
       setIsJoining(false);
     }
-  }, [channelId, myUserId, socket, joinChannel]);
+  }, [channelId, myUserId, socket, joinChannel, emitVoiceStatus]);
 
   const leave = useCallback(() => {
-    if (!channelId || !socket?.connected) return;
+    if (!channelId || !socket?.connected) {
+      return;
+    }
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     peersRef.current.forEach((pc) => pc.close());
@@ -99,16 +118,107 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     leaveChannel(channelId);
     setParticipants([]);
     setIsJoined(false);
+    setIsMuted(false);
+    setIsDeafened(false);
+    isSpeakingRef.current = false;
+    emitVoiceStatus({ isSpeaking: false, isMuted: false, isDeafened: false });
     setError(null);
-  }, [channelId, socket, leaveChannel]);
+  }, [channelId, socket, leaveChannel, emitVoiceStatus]);
 
   const toggleMute = useCallback(() => {
     if (!localStreamRef.current) return;
-    localStreamRef.current.getAudioTracks().forEach((t) => {
-      t.enabled = isMuted;
+    setIsMuted((prev) => {
+      const next = !prev;
+      localStreamRef.current?.getAudioTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+      if (next && isSpeakingRef.current) {
+        isSpeakingRef.current = false;
+        emitVoiceStatus({ isSpeaking: false });
+      }
+      emitVoiceStatus({ isMuted: next });
+      return next;
     });
-    setIsMuted((m) => !m);
-  }, [isMuted]);
+  }, [emitVoiceStatus]);
+
+  const toggleDeafen = useCallback(() => {
+    setIsDeafened((prev) => {
+      const next = !prev;
+      if (next) {
+        localStreamRef.current?.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+        setIsMuted(true);
+        if (isSpeakingRef.current) {
+          isSpeakingRef.current = false;
+        }
+        emitVoiceStatus({ isDeafened: true, isMuted: true, isSpeaking: false });
+        return true;
+      }
+      emitVoiceStatus({ isDeafened: false });
+      return false;
+    });
+  }, [emitVoiceStatus]);
+
+  useEffect(() => {
+    if (!isJoined || !channelId || isMuted || isDeafened) {
+      if (isSpeakingRef.current) {
+        isSpeakingRef.current = false;
+        emitVoiceStatus({ isSpeaking: false });
+      }
+      if (speakingIntervalRef.current) {
+        window.clearInterval(speakingIntervalRef.current);
+        speakingIntervalRef.current = null;
+      }
+      analyserRef.current?.disconnect();
+      analyserRef.current = null;
+      audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
+      return;
+    }
+
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+
+    const audioContext = new AudioContext();
+    const source = audioContext.createMediaStreamSource(new MediaStream([track]));
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    audioContextRef.current = audioContext;
+    analyserRef.current = analyser;
+
+    speakingIntervalRef.current = window.setInterval(() => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 1) {
+        const centered = (data[i] - 128) / 128;
+        sum += centered * centered;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      const nowSpeaking = rms > 0.03;
+      if (nowSpeaking !== isSpeakingRef.current) {
+        isSpeakingRef.current = nowSpeaking;
+        emitVoiceStatus({ isSpeaking: nowSpeaking });
+      }
+    }, 200);
+
+    return () => {
+      if (speakingIntervalRef.current) {
+        window.clearInterval(speakingIntervalRef.current);
+        speakingIntervalRef.current = null;
+      }
+      analyser.disconnect();
+      source.disconnect();
+      audioContext.close().catch(() => {});
+      analyserRef.current = null;
+      audioContextRef.current = null;
+    };
+  }, [isJoined, channelId, isMuted, isDeafened, emitVoiceStatus]);
 
   useEffect(() => {
     if (!socket || !channelId || !myUserId) return;
@@ -156,18 +266,8 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
           );
         return [...prev, { userId: payload.userId, username: payload.username }];
       });
-      const pc = createPeerConnection(payload.userId, channelId);
-      peersRef.current.set(payload.userId, pc);
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer))
-        .then(() => {
-          socket.emit('voice:signal', {
-            channelId,
-            toUserId: payload.userId,
-            signal: { type: 'offer', sdp: pc.localDescription?.sdp },
-          });
-        })
-        .catch((err) => console.error('offer to new user', err));
+      // Existing members should not create a second offer here.
+      // The joiner already handles offers via voice:members flow.
     };
 
     const onVoiceLeft = (payload: { channelId: string; userId: string }) => {
@@ -261,10 +361,12 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     participants,
     isJoined,
     isMuted,
+    isDeafened,
     isJoining,
     error,
     join,
     leave,
     toggleMute,
+    toggleDeafen,
   };
 }

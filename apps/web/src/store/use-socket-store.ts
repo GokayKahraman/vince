@@ -6,24 +6,181 @@ const getWsUrl = () =>
 
 type TypingState = Record<string, string[]>; // channelId -> userId[]
 
+export interface VoiceChannelMember {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  isMuted: boolean;
+  isDeafened: boolean;
+  isSpeaking: boolean;
+}
+
+type VoiceStateByChannel = Record<string, VoiceChannelMember[]>;
+
 interface SocketState {
   socket: Socket | null;
   isConnected: boolean;
   typingByChannel: TypingState;
+  voiceStateByChannel: VoiceStateByChannel;
   connect: (token: string) => void;
   disconnect: () => void;
   leaveChannel: (channelId: string) => void;
   joinChannel: (channelId: string) => void;
+  subscribeToServer: (serverId: string) => void;
   addTyping: (channelId: string, userId: string) => void;
   removeTyping: (channelId: string, userId: string) => void;
   clearTyping: (channelId: string) => void;
   getTypingCount: (channelId: string) => number;
+  getVoiceMembers: (channelId: string) => VoiceChannelMember[];
+}
+
+function setupVoiceListeners(
+  s: Socket,
+  set: (
+    state:
+      | Partial<SocketState>
+      | ((prev: SocketState) => Partial<SocketState>),
+  ) => void,
+) {
+  s.on('voice:joined', (payload: {
+    channelId: string;
+    userId: string;
+    username: string;
+    avatarUrl?: string | null;
+    isMuted?: boolean;
+    isDeafened?: boolean;
+    isSpeaking?: boolean;
+  }) => {
+    if (!payload?.channelId || !payload?.userId) return;
+    set((state) => {
+      const list = state.voiceStateByChannel[payload.channelId] ?? [];
+      if (list.some((m) => m.userId === payload.userId)) {
+        return {
+          voiceStateByChannel: {
+            ...state.voiceStateByChannel,
+            [payload.channelId]: list.map((m) =>
+              m.userId === payload.userId
+                ? {
+                    ...m,
+                    username: payload.username ?? m.username,
+                    avatarUrl: payload.avatarUrl ?? m.avatarUrl,
+                    isMuted: payload.isMuted ?? m.isMuted,
+                    isDeafened: payload.isDeafened ?? m.isDeafened,
+                    isSpeaking: payload.isSpeaking ?? m.isSpeaking,
+                  }
+                : m
+            ),
+          },
+        };
+      }
+      return {
+        voiceStateByChannel: {
+          ...state.voiceStateByChannel,
+          [payload.channelId]: [
+            ...list,
+            {
+              userId: payload.userId,
+              username: payload.username ?? 'User',
+              avatarUrl: payload.avatarUrl ?? null,
+              isMuted: payload.isMuted ?? false,
+              isDeafened: payload.isDeafened ?? false,
+              isSpeaking: payload.isSpeaking ?? false,
+            },
+          ],
+        },
+      };
+    });
+  });
+  s.on(
+    'voice:members',
+    (payload: {
+      channelId: string;
+      members: {
+        userId: string;
+        username: string;
+        avatarUrl?: string | null;
+        isMuted?: boolean;
+        isDeafened?: boolean;
+        isSpeaking?: boolean;
+      }[];
+    }) => {
+      if (!payload?.channelId || !Array.isArray(payload.members)) return;
+      set((state) => ({
+        voiceStateByChannel: {
+          ...state.voiceStateByChannel,
+          [payload.channelId]: payload.members.map((m) => ({
+            userId: m.userId,
+            username: m.username ?? 'User',
+            avatarUrl: m.avatarUrl ?? null,
+            isMuted: m.isMuted ?? false,
+            isDeafened: m.isDeafened ?? false,
+            isSpeaking: m.isSpeaking ?? false,
+          })),
+        },
+      }));
+    },
+  );
+  s.on(
+    'voice:status',
+    (payload: {
+      channelId: string;
+      userId: string;
+      isMuted: boolean;
+      isDeafened: boolean;
+      isSpeaking: boolean;
+    }) => {
+      if (!payload?.channelId || !payload?.userId) return;
+      set((state) => {
+        const list = state.voiceStateByChannel[payload.channelId] ?? [];
+        if (list.length === 0) return state;
+        return {
+          voiceStateByChannel: {
+            ...state.voiceStateByChannel,
+            [payload.channelId]: list.map((m) =>
+              m.userId === payload.userId
+                ? {
+                    ...m,
+                    isMuted: payload.isMuted,
+                    isDeafened: payload.isDeafened,
+                    isSpeaking: payload.isSpeaking,
+                  }
+                : m
+            ),
+          },
+        };
+      });
+    },
+  );
+  s.on('voice:left', (payload: { channelId: string; userId: string }) => {
+    if (!payload?.channelId || !payload?.userId) return;
+    set((state) => {
+      const list = state.voiceStateByChannel[payload.channelId] ?? [];
+      const next = list.filter((m) => m.userId !== payload.userId);
+      if (next.length === 0) {
+        const { [payload.channelId]: _, ...rest } = state.voiceStateByChannel;
+        return { voiceStateByChannel: rest };
+      }
+      return {
+        voiceStateByChannel: {
+          ...state.voiceStateByChannel,
+          [payload.channelId]: next,
+        },
+      };
+    });
+  });
+  s.on('voice:state:snapshot', (payload: { channels: VoiceStateByChannel }) => {
+    if (!payload?.channels || typeof payload.channels !== 'object') return;
+    set((state) => ({
+      voiceStateByChannel: { ...state.voiceStateByChannel, ...payload.channels },
+    }));
+  });
 }
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
   isConnected: false,
   typingByChannel: {},
+  voiceStateByChannel: {},
 
   connect: (token: string) => {
     const { socket } = get();
@@ -35,13 +192,14 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
     s.on('connect', () => set({ isConnected: true }));
     s.on('disconnect', () => set({ isConnected: false }));
+    setupVoiceListeners(s, set);
     set({ socket: s, isConnected: s.connected });
   },
 
   disconnect: () => {
     const { socket } = get();
     socket?.disconnect();
-    set({ socket: null, isConnected: false, typingByChannel: {} });
+    set({ socket: null, isConnected: false, typingByChannel: {}, voiceStateByChannel: {} });
   },
 
   leaveChannel: (channelId: string) => {
@@ -56,6 +214,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const { socket } = get();
     if (socket?.connected && channelId) {
       socket.emit('channel:join', { channelId });
+    }
+  },
+
+  subscribeToServer: (serverId: string) => {
+    const { socket } = get();
+    if (socket?.connected && serverId) {
+      socket.emit('server:subscribe', { serverId });
     }
   },
 
@@ -95,5 +260,9 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
   getTypingCount: (channelId: string) => {
     return (get().typingByChannel[channelId] ?? []).length;
+  },
+
+  getVoiceMembers: (channelId: string) => {
+    return get().voiceStateByChannel[channelId] ?? [];
   },
 }));

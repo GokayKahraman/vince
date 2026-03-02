@@ -7,7 +7,7 @@ import AppLayout from '@/layouts/AppLayout';
 import ChannelsLayout from '@/layouts/ChannelsLayout';
 import Login from '@/pages/Login';
 import Register from '@/pages/Register';
-import ChannelRoute from '@/pages/ChannelRoute';
+import ChannelView from '@/pages/ChannelView';
 import InvitePage from '@/pages/InvitePage';
 import SelectServerPlaceholder from '@/pages/SelectServerPlaceholder';
 import SelectChannelPlaceholder from '@/pages/SelectChannelPlaceholder';
@@ -42,7 +42,7 @@ function App() {
               <Route index element={<SelectServerPlaceholder />} />
               <Route path=":serverId" element={<ChannelsLayout />}>
                 <Route index element={<SelectChannelPlaceholder />} />
-                <Route path=":channelId" element={<ChannelRoute />} />
+                <Route path=":channelId" element={<ChannelView />} />
               </Route>
             </Route>
           </Route>

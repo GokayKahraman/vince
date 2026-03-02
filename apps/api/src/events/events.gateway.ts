@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma.service';
 
 const CHANNEL_ROOM = (channelId: string) => `channel:${channelId}`;
 const USER_ROOM = (userId: string) => `user:${userId}`;
+const SERVER_ROOM = (serverId: string) => `server:${serverId}`;
 
 @WebSocketGateway({
   cors: { origin: true },
@@ -26,7 +27,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   server!: Server;
 
   private readonly logger = new Logger(EventsGateway.name);
-  private readonly voiceChannelMembers = new Map<string, Set<string>>();
+  private readonly voiceChannelMembers = new Map<
+    string,
+    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean }>
+  >();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -67,6 +71,14 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           this.server
             .to(CHANNEL_ROOM(channelId))
             .emit('voice:left', { channelId, userId });
+          this.channelsService
+            .getServerIdByChannelId(channelId)
+            .then((serverId) => {
+              this.server
+                .to(SERVER_ROOM(serverId))
+                .emit('voice:left', { channelId, userId });
+            })
+            .catch(() => {});
         }
       }
     }
@@ -137,6 +149,43 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       .emit('typing:stop', { channelId: payload.channelId, userId });
   }
 
+  @SubscribeMessage('server:subscribe')
+  async handleServerSubscribe(client: Socket, payload: { serverId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.serverId) return;
+    try {
+      await this.channelsService.findAll(payload.serverId, userId);
+      await client.join(SERVER_ROOM(payload.serverId));
+      const channels = await this.channelsService.findAll(
+        payload.serverId,
+        userId,
+      );
+      const voiceChannelIds = channels
+        .filter((c) => c.type === ChannelType.VOICE)
+        .map((c) => c.id);
+      const snapshot: Record<
+        string,
+        {
+          userId: string;
+          username: string;
+          avatarUrl: string | null;
+          isMuted: boolean;
+          isDeafened: boolean;
+          isSpeaking: boolean;
+        }[]
+      > = {};
+      for (const chId of voiceChannelIds) {
+        const members = this.voiceChannelMembers.get(chId);
+        if (members && members.size > 0) {
+          snapshot[chId] = await this.getVoiceMembersWithProfile(members);
+        }
+      }
+      client.emit('voice:state:snapshot', { channels: snapshot });
+    } catch {
+      // ignore: not a member or invalid server
+    }
+  }
+
   @SubscribeMessage('voice:join')
   async handleVoiceJoin(client: Socket, payload: { channelId: string }) {
     const userId = (client.data as { userId?: string }).userId;
@@ -147,22 +196,25 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId,
       );
       if (channel.type !== ChannelType.VOICE) return;
+      const serverId = channel.serverId;
       await client.join(CHANNEL_ROOM(payload.channelId));
       let members = this.voiceChannelMembers.get(payload.channelId);
       if (!members) {
-        members = new Set();
+        members = new Map();
         this.voiceChannelMembers.set(payload.channelId, members);
       }
-      const username =
-        (
-          await this.prisma.user.findUnique({
-            where: { id: userId },
-            select: { username: true },
-          })
-        )?.username ?? 'User';
-      members.add(userId);
-      const memberList = await this.getVoiceMembersWithUsernames(
-        payload.channelId,
+      const userProfile = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { username: true, avatarUrl: true },
+      });
+      const username = userProfile?.username ?? 'User';
+      const avatarUrl = userProfile?.avatarUrl ?? null;
+      members.set(userId, {
+        isMuted: false,
+        isDeafened: false,
+        isSpeaking: false,
+      });
+      const memberList = await this.getVoiceMembersWithProfile(
         members,
       );
       client.emit('voice:members', {
@@ -175,14 +227,27 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           channelId: payload.channelId,
           userId,
           username,
+          avatarUrl,
+          isMuted: false,
+          isDeafened: false,
+          isSpeaking: false,
         });
+      this.server.to(SERVER_ROOM(serverId)).emit('voice:joined', {
+        channelId: payload.channelId,
+        userId,
+        username,
+        avatarUrl,
+        isMuted: false,
+        isDeafened: false,
+        isSpeaking: false,
+      });
     } catch {
       // ignore: not a member or invalid channel
     }
   }
 
   @SubscribeMessage('voice:leave')
-  handleVoiceLeave(client: Socket, payload: { channelId: string }) {
+  async handleVoiceLeave(client: Socket, payload: { channelId: string }) {
     const userId = (client.data as { userId?: string }).userId;
     if (!userId || !payload?.channelId) return;
     const members = this.voiceChannelMembers.get(payload.channelId);
@@ -192,6 +257,66 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server
         .to(CHANNEL_ROOM(payload.channelId))
         .emit('voice:left', { channelId: payload.channelId, userId });
+      try {
+        const serverId = await this.channelsService.getServerIdByChannelId(
+          payload.channelId,
+        );
+        this.server
+          .to(SERVER_ROOM(serverId))
+          .emit('voice:left', { channelId: payload.channelId, userId });
+      } catch {
+        // channel may already be gone
+      }
+    }
+  }
+
+  @SubscribeMessage('voice:status')
+  async handleVoiceStatus(
+    client: Socket,
+    payload: {
+      channelId: string;
+      isMuted?: boolean;
+      isDeafened?: boolean;
+      isSpeaking?: boolean;
+    },
+  ) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.channelId) return;
+    const members = this.voiceChannelMembers.get(payload.channelId);
+    const state = members?.get(userId);
+    if (!members || !state) return;
+
+    if (typeof payload.isMuted === 'boolean') {
+      state.isMuted = payload.isMuted;
+    }
+    if (typeof payload.isDeafened === 'boolean') {
+      state.isDeafened = payload.isDeafened;
+    }
+    if (typeof payload.isSpeaking === 'boolean') {
+      state.isSpeaking = payload.isSpeaking;
+    }
+    if (state.isDeafened) {
+      state.isMuted = true;
+      state.isSpeaking = false;
+    }
+    if (state.isMuted) {
+      state.isSpeaking = false;
+    }
+
+    const statusPayload = {
+      channelId: payload.channelId,
+      userId,
+      isMuted: state.isMuted,
+      isDeafened: state.isDeafened,
+      isSpeaking: state.isSpeaking,
+    };
+
+    this.server.to(CHANNEL_ROOM(payload.channelId)).emit('voice:status', statusPayload);
+    try {
+      const serverId = await this.channelsService.getServerIdByChannelId(payload.channelId);
+      this.server.to(SERVER_ROOM(serverId)).emit('voice:status', statusPayload);
+    } catch {
+      // ignore missing channel
     }
   }
 
@@ -217,15 +342,33 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  private async getVoiceMembersWithUsernames(
-    channelId: string,
-    members: Set<string>,
-  ): Promise<{ userId: string; username: string }[]> {
+  private async getVoiceMembersWithProfile(
+    members: Map<
+      string,
+      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean }
+    >,
+  ): Promise<
+    {
+      userId: string;
+      username: string;
+      avatarUrl: string | null;
+      isMuted: boolean;
+      isDeafened: boolean;
+      isSpeaking: boolean;
+    }[]
+  > {
     if (members.size === 0) return [];
     const users = await this.prisma.user.findMany({
-      where: { id: { in: [...members] } },
-      select: { id: true, username: true },
+      where: { id: { in: [...members.keys()] } },
+      select: { id: true, username: true, avatarUrl: true },
     });
-    return users.map((u) => ({ userId: u.id, username: u.username }));
+    return users.map((u) => ({
+      userId: u.id,
+      username: u.username,
+      avatarUrl: u.avatarUrl,
+      isMuted: members.get(u.id)?.isMuted ?? false,
+      isDeafened: members.get(u.id)?.isDeafened ?? false,
+      isSpeaking: members.get(u.id)?.isSpeaking ?? false,
+    }));
   }
 }

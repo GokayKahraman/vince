@@ -9,12 +9,18 @@ import { MessageCard } from '@/components/MessageCard';
 
 const TYPING_DEBOUNCE_MS = 400;
 
-export default function ChannelView() {
-  const { serverId, channelId } = useParams<{ serverId: string; channelId: string }>();
+interface ChannelViewProps {
+  /** Ses kanalı seçiliyken ana alanda gösterilecek metin kanalı (override) */
+  displayChannelId?: string;
+}
+
+export default function ChannelView({ displayChannelId }: ChannelViewProps = {}) {
+  const { serverId, channelId: paramChannelId } = useParams<{ serverId: string; channelId: string }>();
+  const channelId = displayChannelId ?? paramChannelId ?? null;
   const [input, setInput] = useState('');
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useChannelSocket(channelId);
+  useChannelSocket(channelId ?? undefined);
   const socket = useSocketStore((s) => s.socket);
   const typingCount = useSocketStore((s) =>
     channelId ? (s.typingByChannel[channelId]?.length ?? 0) : 0
@@ -22,7 +28,7 @@ export default function ChannelView() {
 
   const { data: channels } = useChannels(serverId, Boolean(serverId));
   const list = (channels ?? []) as Channel[];
-  const channel = list.find((c) => c.id === channelId);
+  const channel = channelId ? list.find((c) => c.id === channelId) : null;
   const name = channel?.name ?? 'channel';
 
   const {
@@ -31,9 +37,9 @@ export default function ChannelView() {
     hasNextPage,
     isFetchingNextPage,
     isLoading,
-  } = useMessages(channelId, { limit: 50 });
+  } = useMessages(channelId ?? undefined, { limit: 50 });
 
-  const sendMessage = useSendMessage(channelId);
+  const sendMessage = useSendMessage(channelId ?? undefined);
 
   // API returns newest first per page; flatten to chronological (oldest first) for display
   const messages = useMemo(() => {
@@ -98,6 +104,14 @@ export default function ChannelView() {
   const initialTopMostItemIndex = messages.length > 0
     ? Math.max(0, messages.length - 25)
     : 0;
+
+  if (!channelId) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-muted-foreground">
+        <p className="text-sm">Bir metin kanalı seçin veya ses kanalındayken son açılan metin kanalı burada görünür.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
