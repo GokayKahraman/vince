@@ -10,6 +10,7 @@ import { Logger } from '@nestjs/common';
 import { Server } from 'socket.io';
 import type { Socket } from 'socket.io';
 import { ChannelType } from '../../generated/prisma/enums';
+import { PresenceService } from '../presence/presence.service';
 import { ChannelsService } from '../servers/channels.service';
 import { MessagesService } from '../messages/messages.service';
 import { PrismaService } from '../prisma.service';
@@ -29,11 +30,12 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(EventsGateway.name);
   private readonly voiceChannelMembers = new Map<
     string,
-    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean }>
+    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean }>
   >();
 
   constructor(
     private readonly jwtService: JwtService,
+    private readonly presenceService: PresenceService,
     private readonly channelsService: ChannelsService,
     private readonly messagesService: MessagesService,
     private readonly prisma: PrismaService,
@@ -55,6 +57,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const userId = payload.sub;
       (client.data as { userId: string }).userId = userId;
       await client.join(USER_ROOM(userId));
+      const wasOffline = !this.presenceService.isOnline(userId);
+      this.presenceService.addUser(userId);
+      if (wasOffline) {
+        this.broadcastPresence(userId, true);
+      }
       this.logger.debug(`Client connected: ${client.id} user=${userId}`);
     } catch {
       client.disconnect();
@@ -64,6 +71,20 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   handleDisconnect(client: Socket) {
     const userId = (client.data as { userId?: string }).userId;
     if (userId) {
+      const otherSockets = this.server?.sockets?.sockets;
+      let stillConnected = false;
+      if (otherSockets) {
+        for (const [, s] of otherSockets) {
+          if (s.id !== client.id && (s.data as { userId?: string }).userId === userId) {
+            stillConnected = true;
+            break;
+          }
+        }
+      }
+      if (!stillConnected) {
+        this.presenceService.removeUser(userId);
+        this.broadcastPresence(userId, false);
+      }
       for (const [channelId, members] of this.voiceChannelMembers.entries()) {
         if (members.has(userId)) {
           members.delete(userId);
@@ -213,6 +234,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         isMuted: false,
         isDeafened: false,
         isSpeaking: false,
+        isScreenSharing: false,
       });
       const memberList = await this.getVoiceMembersWithProfile(
         members,
@@ -231,6 +253,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           isMuted: false,
           isDeafened: false,
           isSpeaking: false,
+          isScreenSharing: false,
         });
       this.server.to(SERVER_ROOM(serverId)).emit('voice:joined', {
         channelId: payload.channelId,
@@ -240,6 +263,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         isMuted: false,
         isDeafened: false,
         isSpeaking: false,
+        isScreenSharing: false,
       });
     } catch {
       // ignore: not a member or invalid channel
@@ -278,6 +302,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isMuted?: boolean;
       isDeafened?: boolean;
       isSpeaking?: boolean;
+      isScreenSharing?: boolean;
     },
   ) {
     const userId = (client.data as { userId?: string }).userId;
@@ -295,6 +320,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (typeof payload.isSpeaking === 'boolean') {
       state.isSpeaking = payload.isSpeaking;
     }
+    if (typeof payload.isScreenSharing === 'boolean') {
+      state.isScreenSharing = payload.isScreenSharing;
+    }
     if (state.isDeafened) {
       state.isMuted = true;
       state.isSpeaking = false;
@@ -309,6 +337,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isMuted: state.isMuted,
       isDeafened: state.isDeafened,
       isSpeaking: state.isSpeaking,
+      isScreenSharing: state.isScreenSharing,
     };
 
     this.server.to(CHANNEL_ROOM(payload.channelId)).emit('voice:status', statusPayload);
@@ -318,6 +347,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch {
       // ignore missing channel
     }
+  }
+
+  @SubscribeMessage('ping:request')
+  handlePingRequest(client: Socket) {
+    client.emit('ping:response', { timestamp: Date.now() });
   }
 
   @SubscribeMessage('voice:signal')
@@ -342,10 +376,26 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
+  private broadcastPresence(userId: string, online: boolean) {
+    this.prisma.serverMember
+      .findMany({
+        where: { userId },
+        select: { serverId: true },
+      })
+      .then((memberships) => {
+        for (const { serverId } of memberships) {
+          this.server
+            .to(SERVER_ROOM(serverId))
+            .emit('presence:update', { userId, online });
+        }
+      })
+      .catch(() => {});
+  }
+
   private async getVoiceMembersWithProfile(
     members: Map<
       string,
-      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean }
+      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean }
     >,
   ): Promise<
     {
@@ -355,6 +405,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isMuted: boolean;
       isDeafened: boolean;
       isSpeaking: boolean;
+      isScreenSharing: boolean;
     }[]
   > {
     if (members.size === 0) return [];
@@ -369,6 +420,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isMuted: members.get(u.id)?.isMuted ?? false,
       isDeafened: members.get(u.id)?.isDeafened ?? false,
       isSpeaking: members.get(u.id)?.isSpeaking ?? false,
+      isScreenSharing: members.get(u.id)?.isScreenSharing ?? false,
     }));
   }
 }

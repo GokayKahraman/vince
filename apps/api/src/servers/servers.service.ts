@@ -4,11 +4,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ServerMemberRole } from '../../generated/prisma/enums';
+import { PresenceService } from '../presence/presence.service';
 import { PrismaService } from '../prisma.service.js';
 
 @Injectable()
 export class ServersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly presenceService: PresenceService,
+  ) {}
 
   async create(
     userId: string,
@@ -100,6 +104,24 @@ export class ServersService {
     await this.ensureMemberRole(serverId, userId, [ServerMemberRole.OWNER]);
     await this.prisma.server.delete({ where: { id: serverId } });
     return { success: true };
+  }
+
+  async getMembers(serverId: string, userId: string) {
+    await this.ensureMember(serverId, userId);
+    const members = await this.prisma.serverMember.findMany({
+      where: { serverId },
+      include: {
+        user: { select: { id: true, username: true, avatarUrl: true } },
+      },
+      orderBy: { joinedAt: 'asc' },
+    });
+    return members.map((m) => ({
+      id: m.user.id,
+      username: m.user.username,
+      avatarUrl: m.user.avatarUrl,
+      role: m.role,
+      online: this.presenceService.isOnline(m.user.id),
+    }));
   }
 
   async ensureMember(serverId: string, userId: string) {

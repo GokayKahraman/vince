@@ -29,6 +29,14 @@ export interface Channel {
   createdAt: string;
 }
 
+export interface Attachment {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  url: string;
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -41,6 +49,15 @@ export interface Message {
     username: string;
     avatarUrl: string | null;
   };
+  attachments?: Attachment[];
+}
+
+export interface ServerMember {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+  role: string;
+  online: boolean;
 }
 
 export interface MessagesResponse {

@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import type { AuthResponse, Message, MessagesResponse, User } from './types';
+import type { AuthResponse, Message, MessagesResponse, ServerMember, User } from './types';
 import { apiFetch, clearToken, setToken } from './client';
 
 // Auth
@@ -186,6 +186,16 @@ export function useJoinInvite(code: string | undefined) {
   });
 }
 
+// Server Members
+export function useServerMembers(serverId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['servers', serverId, 'members'],
+    queryFn: () => apiFetch<ServerMember[]>(`/servers/${serverId}/members`),
+    enabled: Boolean(serverId && enabled),
+    refetchInterval: 60_000,
+  });
+}
+
 // Messages (infinite, cursor-based)
 export function useMessages(
   channelId: string | undefined,
@@ -211,12 +221,36 @@ export function useMessages(
 }
 
 export function useSendMessage(channelId: string | undefined) {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (content: string) =>
-      apiFetch<Message>(
-        `/channels/${channelId}/messages`,
-        { method: 'POST', body: JSON.stringify({ content }) },
-      ),
-    // Cache is updated via socket message:new (Sprint 6)
+    mutationFn: ({ content, files }: { content: string; files?: File[] }) => {
+      const formData = new FormData();
+      if (content) formData.append('content', content);
+      if (files) {
+        for (const file of files) {
+          formData.append('files', file);
+        }
+      }
+      return apiFetch<Message>(`/channels/${channelId}/messages`, {
+        method: 'POST',
+        body: formData,
+      });
+    },
+    onSuccess: (message) => {
+      if (!channelId) return;
+      const key = ['channels', channelId, 'messages', 50] as const;
+      queryClient.setQueryData<
+        import('@tanstack/react-query').InfiniteData<MessagesResponse>
+      >(key, (data) => {
+        if (!data?.pages?.length) return data;
+        const [first, ...rest] = data.pages;
+        const exists = first.items.some((m) => m.id === message.id);
+        if (exists) return data;
+        return {
+          ...data,
+          pages: [{ ...first, items: [message, ...first.items] }, ...rest],
+        };
+      });
+    },
   });
 }

@@ -13,6 +13,7 @@ export interface VoiceChannelMember {
   isMuted: boolean;
   isDeafened: boolean;
   isSpeaking: boolean;
+  isScreenSharing: boolean;
 }
 
 type VoiceStateByChannel = Record<string, VoiceChannelMember[]>;
@@ -50,6 +51,7 @@ function setupVoiceListeners(
     isMuted?: boolean;
     isDeafened?: boolean;
     isSpeaking?: boolean;
+    isScreenSharing?: boolean;
   }) => {
     if (!payload?.channelId || !payload?.userId) return;
     set((state) => {
@@ -67,6 +69,7 @@ function setupVoiceListeners(
                     isMuted: payload.isMuted ?? m.isMuted,
                     isDeafened: payload.isDeafened ?? m.isDeafened,
                     isSpeaking: payload.isSpeaking ?? m.isSpeaking,
+                    isScreenSharing: payload.isScreenSharing ?? m.isScreenSharing,
                   }
                 : m
             ),
@@ -85,6 +88,7 @@ function setupVoiceListeners(
               isMuted: payload.isMuted ?? false,
               isDeafened: payload.isDeafened ?? false,
               isSpeaking: payload.isSpeaking ?? false,
+              isScreenSharing: payload.isScreenSharing ?? false,
             },
           ],
         },
@@ -102,6 +106,7 @@ function setupVoiceListeners(
         isMuted?: boolean;
         isDeafened?: boolean;
         isSpeaking?: boolean;
+        isScreenSharing?: boolean;
       }[];
     }) => {
       if (!payload?.channelId || !Array.isArray(payload.members)) return;
@@ -115,6 +120,7 @@ function setupVoiceListeners(
             isMuted: m.isMuted ?? false,
             isDeafened: m.isDeafened ?? false,
             isSpeaking: m.isSpeaking ?? false,
+            isScreenSharing: m.isScreenSharing ?? false,
           })),
         },
       }));
@@ -128,6 +134,7 @@ function setupVoiceListeners(
       isMuted: boolean;
       isDeafened: boolean;
       isSpeaking: boolean;
+      isScreenSharing: boolean;
     }) => {
       if (!payload?.channelId || !payload?.userId) return;
       set((state) => {
@@ -143,6 +150,7 @@ function setupVoiceListeners(
                     isMuted: payload.isMuted,
                     isDeafened: payload.isDeafened,
                     isSpeaking: payload.isSpeaking,
+                    isScreenSharing: payload.isScreenSharing,
                   }
                 : m
             ),

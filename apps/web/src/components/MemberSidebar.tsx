@@ -1,0 +1,130 @@
+import { useEffect, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useServerMembers } from '@/api/queries';
+import type { ServerMember } from '@/api/types';
+import { useSocketStore } from '@/store/use-socket-store';
+
+function MemberRow({ member }: { member: ServerMember }) {
+  const initials = member.username.slice(0, 2).toUpperCase();
+
+  return (
+    <div className="flex items-center gap-2.5 rounded px-2 py-1.5">
+      <div className="relative shrink-0">
+        <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-xs font-medium text-primary">
+          {member.avatarUrl ? (
+            <img
+              src={member.avatarUrl}
+              alt={member.username}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span>{initials}</span>
+          )}
+        </div>
+        <span
+          className={`absolute -bottom-0.5 -right-0.5 block h-3 w-3 rounded-full border-2 border-sidebar ${
+            member.online ? 'bg-emerald-400' : 'bg-muted-foreground/40'
+          }`}
+        />
+      </div>
+      <span
+        className={`truncate text-sm ${
+          member.online ? 'text-foreground' : 'text-muted-foreground'
+        }`}
+      >
+        {member.username}
+      </span>
+    </div>
+  );
+}
+
+function SkeletonRow() {
+  return (
+    <div className="flex items-center gap-2.5 px-2 py-1.5">
+      <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" />
+      <div className="h-3.5 w-24 animate-pulse rounded bg-muted" />
+    </div>
+  );
+}
+
+function usePresenceUpdates(serverId: string | undefined) {
+  const socket = useSocketStore((s) => s.socket);
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    if (!socket || !serverId) return;
+    const handler = (payload: { userId: string; online: boolean }) => {
+      qc.setQueryData<ServerMember[]>(
+        ['servers', serverId, 'members'],
+        (old) =>
+          old?.map((m) =>
+            m.id === payload.userId ? { ...m, online: payload.online } : m,
+          ),
+      );
+    };
+    socket.on('presence:update', handler);
+    return () => {
+      socket.off('presence:update', handler);
+    };
+  }, [socket, serverId, qc]);
+}
+
+export function MemberSidebar({ serverId }: { serverId: string | undefined }) {
+  const { data: members, isLoading } = useServerMembers(serverId);
+  usePresenceUpdates(serverId);
+
+  const { online, offline } = useMemo(() => {
+    const list = members ?? [];
+    return {
+      online: list.filter((m) => m.online),
+      offline: list.filter((m) => !m.online),
+    };
+  }, [members]);
+
+  if (!serverId) {
+    return (
+      <aside className="hidden w-60 flex-col border-l border-sidebar-border bg-sidebar lg:flex">
+        <div className="flex flex-1 items-center justify-center p-4">
+          <p className="text-sm text-muted-foreground">Bir server seçin</p>
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="hidden w-60 flex-col border-l border-sidebar-border bg-sidebar lg:flex">
+      <div className="flex-1 overflow-y-auto p-2">
+        {isLoading ? (
+          <div className="space-y-1">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <SkeletonRow key={i} />
+            ))}
+          </div>
+        ) : (
+          <>
+            {online.length > 0 && (
+              <div className="mb-3">
+                <p className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Çevrim içi — {online.length}
+                </p>
+                {online.map((m) => (
+                  <MemberRow key={m.id} member={m} />
+                ))}
+              </div>
+            )}
+            {offline.length > 0 && (
+              <div>
+                <p className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Çevrim dışı — {offline.length}
+                </p>
+                {offline.map((m) => (
+                  <MemberRow key={m.id} member={m} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

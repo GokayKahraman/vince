@@ -50,6 +50,14 @@ export class ServersController {
     return this.invitesService.createInvite(serverId, user.id);
   }
 
+  @Get(':serverId/members')
+  getMembers(
+    @Param('serverId') serverId: string,
+    @AuthUser() user: { id: string },
+  ) {
+    return this.serversService.getMembers(serverId, user.id);
+  }
+
   @Get(':serverId/channels')
   getChannels(
     @Param('serverId') serverId: string,

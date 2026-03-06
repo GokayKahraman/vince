@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Virtuoso } from 'react-virtuoso';
+import { Paperclip, X } from 'lucide-react';
 import { useChannels, useMessages, useSendMessage } from '@/api/queries';
 import { useChannelSocket } from '@/api/use-channel-socket';
 import { useSocketStore } from '@/store/use-socket-store';
 import type { Channel, Message } from '@/api/types';
 import { MessageCard } from '@/components/MessageCard';
+
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_FILES = 10;
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 const TYPING_DEBOUNCE_MS = 400;
 
@@ -18,6 +28,9 @@ export default function ChannelView({ displayChannelId }: ChannelViewProps = {})
   const { serverId, channelId: paramChannelId } = useParams<{ serverId: string; channelId: string }>();
   const channelId = displayChannelId ?? paramChannelId ?? null;
   const [input, setInput] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [fileWarning, setFileWarning] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useChannelSocket(channelId ?? undefined);
@@ -53,13 +66,45 @@ export default function ChannelView({ displayChannelId }: ChannelViewProps = {})
     if (hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+  const handleFileSelect = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const selected = Array.from(e.target.files ?? []);
+      const tooLarge = selected.filter((f) => f.size > MAX_FILE_SIZE);
+      const valid = selected.filter((f) => f.size <= MAX_FILE_SIZE);
+
+      if (tooLarge.length > 0) {
+        const names = tooLarge.map((f) => f.name).join(', ');
+        setFileWarning(
+          `Maksimum dosya boyutu 50 MB. Şu dosyalar çok büyük: ${names}`,
+        );
+        setTimeout(() => setFileWarning(null), 5000);
+      }
+
+      if (valid.length > 0) {
+        setPendingFiles((prev) => [...prev, ...valid].slice(0, MAX_FILES));
+      }
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    },
+    [],
+  );
+
+  const removePendingFile = useCallback((index: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || !channelId || sendMessage.isPending) return;
-    sendMessage.mutate(text, {
-      onSuccess: () => setInput(''),
-    });
+    if ((!text && pendingFiles.length === 0) || !channelId || sendMessage.isPending) return;
+    sendMessage.mutate(
+      { content: text, files: pendingFiles.length > 0 ? pendingFiles : undefined },
+      {
+        onSuccess: () => {
+          setInput('');
+          setPendingFiles([]);
+        },
+      },
+    );
   };
 
   // Debounced typing:start; typing:stop on blur/unmount
@@ -148,24 +193,84 @@ export default function ChannelView({ displayChannelId }: ChannelViewProps = {})
 
         <form
           onSubmit={handleSubmit}
-          className="flex shrink-0 gap-2 border-t border-border p-4"
+          className="shrink-0 border-t border-border p-4"
         >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onBlur={handleInputBlur}
-            placeholder={`#${name} kanalına yaz…`}
-            className="flex-1 rounded-lg border border-input bg-background px-4 py-2 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
-            disabled={!channelId || sendMessage.isPending}
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || sendMessage.isPending}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
-          >
-            Gönder
-          </button>
+          {fileWarning && (
+            <div className="mb-2 flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <span className="flex-1">{fileWarning}</span>
+              <button
+                type="button"
+                onClick={() => setFileWarning(null)}
+                className="shrink-0 rounded-full p-0.5 hover:bg-destructive/20"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+          {pendingFiles.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {pendingFiles.map((file, i) => (
+                <div
+                  key={`${file.name}-${i}`}
+                  className="flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs"
+                >
+                  {file.type.startsWith('image/') ? (
+                    <img
+                      src={URL.createObjectURL(file)}
+                      alt={file.name}
+                      className="h-8 w-8 rounded object-cover"
+                    />
+                  ) : null}
+                  <span className="max-w-[120px] truncate">{file.name}</span>
+                  <span className="text-muted-foreground">
+                    ({formatFileSize(file.size)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removePendingFile(i)}
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-destructive/20"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={handleFileSelect}
+              accept="image/*,video/*,audio/*,application/pdf,text/plain"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!channelId || sendMessage.isPending}
+              className="flex items-center justify-center rounded-lg border border-input bg-background p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+              title="Dosya ekle"
+            >
+              <Paperclip className="h-5 w-5" />
+            </button>
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onBlur={handleInputBlur}
+              placeholder={`#${name} kanalına yaz…`}
+              className="flex-1 rounded-lg border border-input bg-background px-4 py-2 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring"
+              disabled={!channelId || sendMessage.isPending}
+            />
+            <button
+              type="submit"
+              disabled={(!input.trim() && pendingFiles.length === 0) || sendMessage.isPending}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
+            >
+              Gönder
+            </button>
+          </div>
         </form>
       </div>
     </div>

@@ -1,8 +1,8 @@
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateMessageDto {
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Message cannot be empty' })
   @MaxLength(4000)
-  content!: string;
+  content?: string;
 }

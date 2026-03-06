@@ -1,4 +1,4 @@
-const getBaseUrl = () => import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
+export const getBaseUrl = () => import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
 
 export function getToken(): string | null {
   return localStorage.getItem('vince_token');

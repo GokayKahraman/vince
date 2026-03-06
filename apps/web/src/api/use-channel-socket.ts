@@ -42,6 +42,10 @@ export function useChannelSocket(channelId: string | undefined) {
         MESSAGES_QUERY_KEY(message.channelId, limit),
         (data) => {
           if (!data?.pages?.length) return data;
+          const alreadyExists = data.pages.some((p) =>
+            p.items.some((m) => m.id === message.id),
+          );
+          if (alreadyExists) return data;
           const [first, ...rest] = data.pages;
           const newFirst = {
             ...first,

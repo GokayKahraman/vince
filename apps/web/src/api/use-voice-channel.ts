@@ -5,6 +5,7 @@ export interface VoiceParticipant {
   userId: string;
   username: string;
   stream?: MediaStream;
+  videoStream?: MediaStream;
 }
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -60,9 +61,14 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
       pc.ontrack = (e) => {
         const stream = e.streams[0];
         if (!stream) return;
+        const isVideo = e.track.kind === 'video';
         setParticipants((prev) =>
           prev.map((p) =>
-            p.userId === userId ? { ...p, stream } : p
+            p.userId === userId
+              ? isVideo
+                ? { ...p, videoStream: stream }
+                : { ...p, stream }
+              : p
           )
         );
       };
@@ -127,19 +133,24 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
 
   const toggleMute = useCallback(() => {
     if (!localStreamRef.current) return;
-    setIsMuted((prev) => {
-      const next = !prev;
+    setIsMuted((prevMuted) => {
+      const nextMuted = !prevMuted;
       localStreamRef.current?.getAudioTracks().forEach((t) => {
-        t.enabled = !next;
+        t.enabled = !nextMuted;
       });
-      if (next && isSpeakingRef.current) {
+      if (nextMuted && isSpeakingRef.current) {
         isSpeakingRef.current = false;
         emitVoiceStatus({ isSpeaking: false });
       }
-      emitVoiceStatus({ isMuted: next });
-      return next;
+      if (!nextMuted && isDeafened) {
+        setIsDeafened(false);
+        emitVoiceStatus({ isMuted: false, isDeafened: false });
+      } else {
+        emitVoiceStatus({ isMuted: nextMuted });
+      }
+      return nextMuted;
     });
-  }, [emitVoiceStatus]);
+  }, [emitVoiceStatus, isDeafened]);
 
   const toggleDeafen = useCallback(() => {
     setIsDeafened((prev) => {
@@ -368,5 +379,7 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     leave,
     toggleMute,
     toggleDeafen,
+    peersRef,
+    localStreamRef,
   };
 }

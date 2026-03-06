@@ -8,6 +8,25 @@ import { ServerMemberRole } from '../../generated/prisma/enums';
 import { PrismaService } from '../prisma.service';
 import { ChannelsService } from '../servers/channels.service';
 
+const AUTHOR_SELECT = {
+  id: true,
+  username: true,
+  avatarUrl: true,
+} as const;
+
+const MESSAGE_INCLUDE = {
+  author: { select: AUTHOR_SELECT },
+  attachments: {
+    select: {
+      id: true,
+      fileName: true,
+      fileSize: true,
+      mimeType: true,
+      url: true,
+    },
+  },
+} as const;
+
 @Injectable()
 export class MessagesService {
   constructor(
@@ -16,23 +35,32 @@ export class MessagesService {
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
-  async create(channelId: string, userId: string, content: string) {
+  async create(
+    channelId: string,
+    userId: string,
+    content: string,
+    files?: Express.Multer.File[],
+  ) {
     await this.channelsService.findOne(channelId, userId);
+
+    const attachmentData =
+      files?.map((f) => ({
+        fileName: f.originalname,
+        fileSize: f.size,
+        mimeType: f.mimetype,
+        url: `/uploads/${f.filename}`,
+      })) ?? [];
+
     const message = await this.prisma.message.create({
       data: {
         channelId,
         authorId: userId,
         content,
+        ...(attachmentData.length > 0 && {
+          attachments: { create: attachmentData },
+        }),
       },
-      include: {
-        author: {
-          select: {
-            id: true,
-            username: true,
-            avatarUrl: true,
-          },
-        },
-      },
+      include: MESSAGE_INCLUDE,
     });
     this.eventEmitter.emit('message.created', message);
     return message;
@@ -45,45 +73,25 @@ export class MessagesService {
   ) {
     await this.channelsService.findOne(channelId, userId);
     const limit = Math.min(options.limit ?? 50, 100);
-    const cursor = options.cursor
-      ? { id: options.cursor }
-      : undefined;
+    const cursor = options.cursor ? { id: options.cursor } : undefined;
     const messages = await this.prisma.message.findMany({
       where: { channelId },
       take: limit + 1,
       ...(cursor && { cursor, skip: 1 }),
       orderBy: { createdAt: 'desc' },
-      include: {
-        author: {
-          select: {
-            id: true,
-            username: true,
-            avatarUrl: true,
-          },
-        },
-      },
+      include: MESSAGE_INCLUDE,
     });
     const hasMore = messages.length > limit;
     const items = hasMore ? messages.slice(0, limit) : messages;
     const nextCursor = hasMore ? items[items.length - 1]!.id : undefined;
-    return {
-      items,
-      nextCursor,
-      hasMore,
-    };
+    return { items, nextCursor, hasMore };
   }
 
   async findOne(messageId: string, userId: string) {
     const message = await this.prisma.message.findUnique({
       where: { id: messageId },
       include: {
-        author: {
-          select: {
-            id: true,
-            username: true,
-            avatarUrl: true,
-          },
-        },
+        ...MESSAGE_INCLUDE,
         channel: { select: { serverId: true } },
       },
     });
@@ -116,15 +124,7 @@ export class MessagesService {
     return this.prisma.message.update({
       where: { id: messageId },
       data: { content },
-      include: {
-        author: {
-          select: {
-            id: true,
-            username: true,
-            avatarUrl: true,
-          },
-        },
-      },
+      include: MESSAGE_INCLUDE,
     });
   }
 
@@ -147,7 +147,8 @@ export class MessagesService {
       const canDelete =
         member?.role === ServerMemberRole.OWNER ||
         member?.role === ServerMemberRole.ADMIN;
-      if (!canDelete) throw new ForbiddenException('Cannot delete this message');
+      if (!canDelete)
+        throw new ForbiddenException('Cannot delete this message');
     }
     await this.prisma.message.delete({ where: { id: messageId } });
     return { success: true };

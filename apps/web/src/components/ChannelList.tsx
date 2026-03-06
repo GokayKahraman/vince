@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useChannels } from '@/api/queries';
+import { useChannels, useMe } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
@@ -9,12 +10,24 @@ import type { Channel } from '@/api/types';
 import { CreateChannelModal } from './CreateChannelModal';
 import { InviteModal } from './InviteModal';
 import { VoiceControls } from './VoiceControls';
+import { StreamPreviewTooltip } from './StreamPreviewTooltip';
+import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
 
 export function ChannelList() {
   const { serverId } = useParams<{ serverId?: string }>();
   const navigate = useNavigate();
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [hoveredStreamer, setHoveredStreamer] = useState<{
+    userId: string;
+    username: string;
+    rect: DOMRect;
+  } | null>(null);
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setWatchingUserId = useScreenShareStreamStore((s) => s.setWatchingUserId);
+  const { data: me } = useMe();
+  const myUserId = me?.user?.id;
   const selectedServerId = useAppStore((s) => s.selectedServerId);
   const selectedChannelId = useAppStore((s) => s.selectedChannelId);
   const setSelectedChannel = useAppStore((s) => s.setSelectedChannel);
@@ -97,13 +110,38 @@ export function ChannelList() {
                 key={m.userId}
                 className={`flex items-center gap-2 rounded px-1.5 py-0.5 text-xs ${
                   m.isSpeaking ? 'text-foreground' : 'text-muted-foreground'
-                }`}
+                } ${m.isScreenSharing && m.userId !== myUserId ? 'cursor-pointer' : ''}`}
+                onMouseEnter={
+                  m.isScreenSharing && m.userId !== myUserId
+                    ? (e) => {
+                        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+                        if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        hoverTimeoutRef.current = setTimeout(() => {
+                          setHoveredStreamer({ userId: m.userId, username: m.username, rect });
+                        }, 300);
+                      }
+                    : undefined
+                }
+                onMouseLeave={
+                  m.isScreenSharing && m.userId !== myUserId
+                    ? () => {
+                        if (hoverTimeoutRef.current) {
+                          clearTimeout(hoverTimeoutRef.current);
+                          hoverTimeoutRef.current = null;
+                        }
+                        closeTimeoutRef.current = setTimeout(() => {
+                          setHoveredStreamer(null);
+                        }, 150);
+                      }
+                    : undefined
+                }
               >
                 {m.avatarUrl ? (
                   <img
                     src={m.avatarUrl}
                     alt=""
-                    className={`h-4 w-4 shrink-0 rounded-full object-cover ${
+                    className={`h-6 w-6 shrink-0 rounded-full object-cover ${
                       m.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-sidebar' : ''
                     }`}
                   />
@@ -117,6 +155,11 @@ export function ChannelList() {
                   </div>
                 )}
                 <span className="truncate">{m.username}</span>
+                {m.isScreenSharing && (
+                  <span className="ml-1 inline-flex items-center rounded bg-red-600 px-1 py-0.5 text-[9px] font-bold leading-none text-white">
+                    YAYINDA
+                  </span>
+                )}
                 {(m.isMuted || m.isDeafened) && (
                   <span className="ml-auto inline-flex items-center gap-1">
                     {m.isMuted && (
@@ -201,6 +244,30 @@ export function ChannelList() {
         )}
       </nav>
       <VoiceControls />
+      {hoveredStreamer &&
+        createPortal(
+          <StreamPreviewTooltip
+            userId={hoveredStreamer.userId}
+            username={hoveredStreamer.username}
+            anchorRect={hoveredStreamer.rect}
+            onMouseEnter={() => {
+              if (closeTimeoutRef.current) {
+                clearTimeout(closeTimeoutRef.current);
+                closeTimeoutRef.current = null;
+              }
+            }}
+            onMouseLeave={() => {
+              closeTimeoutRef.current = setTimeout(() => {
+                setHoveredStreamer(null);
+              }, 150);
+            }}
+            onWatch={() => {
+              setHoveredStreamer(null);
+              setWatchingUserId(hoveredStreamer.userId);
+            }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
