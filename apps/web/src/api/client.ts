@@ -30,6 +30,7 @@ export async function apiFetch<T>(
         ...(!isFormData && { "Content-Type": "application/json" }),
         ...(token && { Authorization: `Bearer ${token}` }),
         ...options.headers,
+        ...{'Ngrok-Skip-Browser-Warning': 'true'}
       },
     });
   } catch (e) {
