@@ -16,7 +16,12 @@ export interface JwtPayload {
 
 export interface AuthResponse {
   access_token: string;
-  user: { id: string; email: string; username: string; avatarUrl: string | null };
+  user: {
+    id: string;
+    email: string;
+    username: string;
+    avatarUrl: string | null;
+  };
 }
 
 @Injectable()
@@ -34,60 +39,33 @@ export class AuthService {
     username: string,
     password: string,
   ): Promise<AuthResponse> {
-    // #region agent log
-    try {
-      const existing = await this.prisma.user.findUnique({ where: { email } });
-      if (existing) {
-        throw new ConflictException('Email already registered');
-      }
-      const byUsername = await this.prisma.user.findFirst({
-        where: { username },
-      });
-      if (byUsername) {
-        throw new ConflictException('Username already taken');
-      }
-
-      const passwordHash = await bcrypt.hash(password, this.saltRounds);
-      const user = await this.prisma.user.create({
-        data: {
-          email,
-          username,
-          passwordHash,
-        },
-        select: {
-          id: true,
-          email: true,
-          username: true,
-          avatarUrl: true,
-        },
-      });
-
-      return this.buildResponse(user);
-    } catch (err) {
-      const e = err as Error & { code?: string };
-      const isDbError =
-        !(err instanceof ConflictException) &&
-        (e?.message?.includes('User') ||
-          e?.message?.includes('relation') ||
-          e?.message?.includes('does not exist') ||
-          (e as { code?: string })?.code === 'P2021');
-      if (isDbError) {
-        fetch('http://127.0.0.1:7468/ingest/03ef42e8-0084-497f-adf6-681c1c1c3adf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'dcbd66' },
-          body: JSON.stringify({
-            sessionId: 'dcbd66',
-            location: 'auth.service.ts:register',
-            message: 'User table access error',
-            data: { name: e?.name, message: e?.message, code: (e as { code?: string })?.code },
-            timestamp: Date.now(),
-            hypothesisId: 'H2_H3_H4',
-          }),
-        }).catch(() => {});
-      }
-      throw err;
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new ConflictException('Email already registered');
     }
-    // #endregion
+    const byUsername = await this.prisma.user.findFirst({
+      where: { username },
+    });
+    if (byUsername) {
+      throw new ConflictException('Username already taken');
+    }
+
+    const passwordHash = await bcrypt.hash(password, this.saltRounds);
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        username,
+        passwordHash,
+      },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+      },
+    });
+
+    return this.buildResponse(user);
   }
 
   async login(email: string, password: string): Promise<AuthResponse> {
@@ -162,7 +140,11 @@ export class AuthService {
     return { user: this.toPublicUser(user) };
   }
 
-  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
