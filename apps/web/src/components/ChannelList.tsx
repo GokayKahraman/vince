@@ -11,7 +11,9 @@ import { CreateChannelModal } from './CreateChannelModal';
 import { InviteModal } from './InviteModal';
 import { VoiceControls } from './VoiceControls';
 import { StreamPreviewTooltip } from './StreamPreviewTooltip';
+import { UserContextMenu, type ContextMenuUser } from './UserContextMenu';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
+import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
 export function ChannelList() {
   const { serverId } = useParams<{ serverId?: string }>();
@@ -26,6 +28,11 @@ export function ChannelList() {
   const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setWatchingUserId = useScreenShareStreamStore((s) => s.setWatchingUserId);
+  const [contextMenu, setContextMenu] = useState<{
+    user: ContextMenuUser;
+    position: { x: number; y: number };
+  } | null>(null);
+  const setUserVolume = useUserVolumeStore((s) => s.setUserVolume);
   const { data: me } = useMe();
   const myUserId = me?.user?.id;
   const selectedServerId = useAppStore((s) => s.selectedServerId);
@@ -108,9 +115,22 @@ export function ChannelList() {
             {members.map((m) => (
               <div
                 key={m.userId}
-                className={`flex items-center gap-2 rounded px-1.5 py-0.5 text-xs ${
+                className={`flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-xs hover:bg-sidebar-accent/30 ${
                   m.isSpeaking ? 'text-foreground' : 'text-muted-foreground'
-                } ${m.isScreenSharing && m.userId !== myUserId ? 'cursor-pointer' : ''}`}
+                }`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({
+                    user: {
+                      userId: m.userId,
+                      username: m.username,
+                      avatarUrl: m.avatarUrl,
+                      isMuted: m.isMuted,
+                      isDeafened: m.isDeafened,
+                    },
+                    position: { x: e.clientX, y: e.clientY },
+                  });
+                }}
                 onMouseEnter={
                   m.isScreenSharing && m.userId !== myUserId
                     ? (e) => {
@@ -244,6 +264,15 @@ export function ChannelList() {
         )}
       </nav>
       <VoiceControls />
+      {contextMenu && (
+        <UserContextMenu
+          user={contextMenu.user}
+          position={contextMenu.position}
+          isSelf={contextMenu.user.userId === myUserId}
+          onClose={() => setContextMenu(null)}
+          onVolumeChange={setUserVolume}
+        />
+      )}
       {hoveredStreamer &&
         createPortal(
           <StreamPreviewTooltip

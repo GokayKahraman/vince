@@ -64,7 +64,7 @@ export function ScreenShareViewer() {
 
   useEffect(() => {
     if (!videoRef.current) return;
-    videoRef.current.volume = isMuted ? 0 : volume;
+    videoRef.current.volume = Math.min(Math.max(isMuted ? 0 : volume, 0), 1);
     videoRef.current.muted = isScreenSharingLocal || (isMuted && volume === 0);
   }, [volume, isMuted, isScreenSharingLocal]);
 

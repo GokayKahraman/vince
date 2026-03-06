@@ -13,6 +13,7 @@ import { useSocketStore } from '@/store/use-socket-store';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
 import { useVoiceChannel } from '@/api/use-voice-channel';
 import { useScreenShare } from '@/api/use-screen-share';
+import { useUserVolumeStore } from '@/store/use-user-volume-store';
 import { ScreenShareModal } from './ScreenShareModal';
 import { ScreenSharePopover } from './ScreenSharePopover';
 import type { ScreenShareSettings } from '@/store/use-voice-ui-store';
@@ -311,17 +312,7 @@ export function VoiceControls() {
       {/* Hidden audio elements for participants */}
       {participants.map((p) =>
         p.stream ? (
-          <audio
-            key={p.userId}
-            ref={(el) => {
-              if (el) el.srcObject = p.stream as MediaStream;
-            }}
-            autoPlay
-            playsInline
-            muted={isDeafened}
-            className="hidden"
-            aria-label="Uzak ses"
-          />
+          <ParticipantAudio key={p.userId} userId={p.userId} stream={p.stream} isDeafened={isDeafened} />
         ) : null,
       )}
 
@@ -338,5 +329,41 @@ export function VoiceControls() {
         anchorRef={screenShareBtnRef}
       />
     </div>
+  );
+}
+
+function ParticipantAudio({
+  userId,
+  stream,
+  isDeafened,
+}: {
+  userId: string;
+  stream: MediaStream;
+  isDeafened: boolean;
+}) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const userVolume = useUserVolumeStore((s) => s.volumes[userId] ?? 1);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.srcObject = stream;
+    }
+  }, [stream]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = Math.min(Math.max(isDeafened ? 0 : userVolume, 0), 1);
+    }
+  }, [userVolume, isDeafened]);
+
+  return (
+    <audio
+      ref={audioRef}
+      autoPlay
+      playsInline
+      muted={isDeafened}
+      className="hidden"
+      aria-label="Uzak ses"
+    />
   );
 }

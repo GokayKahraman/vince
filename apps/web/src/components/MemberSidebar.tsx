@@ -1,14 +1,22 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useServerMembers } from '@/api/queries';
+import { useServerMembers, useMe } from '@/api/queries';
 import type { ServerMember } from '@/api/types';
 import { useSocketStore } from '@/store/use-socket-store';
+import { UserContextMenu, type ContextMenuUser } from './UserContextMenu';
+import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
-function MemberRow({ member }: { member: ServerMember }) {
+function MemberRow({
+  member,
+  onContextMenu,
+}: {
+  member: ServerMember;
+  onContextMenu: (e: React.MouseEvent) => void;
+}) {
   const initials = member.username.slice(0, 2).toUpperCase();
 
   return (
-    <div className="flex items-center gap-2.5 rounded px-2 py-1.5">
+    <div className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 hover:bg-sidebar-accent/50" onContextMenu={onContextMenu}>
       <div className="relative shrink-0">
         <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-primary/20 text-xs font-medium text-primary">
           {member.avatarUrl ? (
@@ -71,7 +79,27 @@ function usePresenceUpdates(serverId: string | undefined) {
 
 export function MemberSidebar({ serverId }: { serverId: string | undefined }) {
   const { data: members, isLoading } = useServerMembers(serverId);
+  const { data: me } = useMe();
+  const myUserId = me?.user?.id;
   usePresenceUpdates(serverId);
+  const [contextMenu, setContextMenu] = useState<{
+    user: ContextMenuUser;
+    position: { x: number; y: number };
+  } | null>(null);
+
+  const setUserVolume = useUserVolumeStore((s) => s.setUserVolume);
+
+  const handleMemberContextMenu = (member: ServerMember, e: React.MouseEvent) => {
+    e.preventDefault();
+    setContextMenu({
+      user: {
+        userId: member.id,
+        username: member.username,
+        avatarUrl: member.avatarUrl,
+      },
+      position: { x: e.clientX, y: e.clientY },
+    });
+  };
 
   const { online, offline } = useMemo(() => {
     const list = members ?? [];
@@ -108,7 +136,7 @@ export function MemberSidebar({ serverId }: { serverId: string | undefined }) {
                   Çevrim içi — {online.length}
                 </p>
                 {online.map((m) => (
-                  <MemberRow key={m.id} member={m} />
+                  <MemberRow key={m.id} member={m} onContextMenu={(e) => handleMemberContextMenu(m, e)} />
                 ))}
               </div>
             )}
@@ -118,13 +146,22 @@ export function MemberSidebar({ serverId }: { serverId: string | undefined }) {
                   Çevrim dışı — {offline.length}
                 </p>
                 {offline.map((m) => (
-                  <MemberRow key={m.id} member={m} />
+                  <MemberRow key={m.id} member={m} onContextMenu={(e) => handleMemberContextMenu(m, e)} />
                 ))}
               </div>
             )}
           </>
         )}
       </div>
+      {contextMenu && (
+        <UserContextMenu
+          user={contextMenu.user}
+          position={contextMenu.position}
+          isSelf={contextMenu.user.userId === myUserId}
+          onClose={() => setContextMenu(null)}
+          onVolumeChange={setUserVolume}
+        />
+      )}
     </aside>
   );
 }
