@@ -168,7 +168,6 @@ function UserTile({
   member,
   cameraStream,
   isSelf,
-  isFullscreen,
   onToggleFullscreen,
 }: {
   member: VoiceChannelMember;
@@ -267,7 +266,6 @@ function ScreenShareTile({
   stream,
   isSelf,
   onWatch,
-  isFullscreen,
   onToggleFullscreen,
 }: {
   member: VoiceChannelMember | null;
@@ -345,9 +343,7 @@ function FullscreenOverlay({
   myUserId,
   getCameraStream,
   getScreenStream,
-  isScreenSharingLocal,
   localScreenStream,
-  screenSharingMembers,
   onClose,
 }: FullscreenOverlayProps) {
   const isUser = fullscreenKey.startsWith('user-');
@@ -393,7 +389,6 @@ function FullscreenUserContent({
   member,
   cameraStream,
   isSelf,
-  onClose,
 }: {
   member: VoiceChannelMember;
   cameraStream: MediaStream | null;
@@ -475,7 +470,6 @@ function FullscreenScreenContent({
   stream,
   username,
   isSelf,
-  onClose,
 }: {
   stream: MediaStream;
   username: string;
