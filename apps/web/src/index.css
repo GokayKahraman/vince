@@ -148,7 +148,7 @@
   background: #111111;
 }
 
-/* Volume slider in ScreenShareViewer */
+/* Volume slider */
 .volume-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;

@@ -21,10 +21,12 @@ interface VoiceUiState {
   activeServerId: string | null;
   activeChannelName: string | null;
   isScreenSharing: boolean;
+  isCameraOn: boolean;
   screenShareSettings: ScreenShareSettings;
   setActiveVoiceChannel: (serverId: string, channelId: string, name: string) => void;
   clearVoiceChannel: () => void;
   setScreenSharing: (value: boolean) => void;
+  setCameraOn: (value: boolean) => void;
   setScreenShareSettings: (settings: Partial<ScreenShareSettings>) => void;
 }
 
@@ -33,6 +35,7 @@ export const useVoiceUiStore = create<VoiceUiState>((set) => ({
   activeServerId: null,
   activeChannelName: null,
   isScreenSharing: false,
+  isCameraOn: false,
   screenShareSettings: {
     resolution: '1080p',
     frameRate: 30,
@@ -50,8 +53,10 @@ export const useVoiceUiStore = create<VoiceUiState>((set) => ({
       activeChannelId: null,
       activeChannelName: null,
       isScreenSharing: false,
+      isCameraOn: false,
     }),
   setScreenSharing: (value) => set({ isScreenSharing: value }),
+  setCameraOn: (value) => set({ isCameraOn: value }),
   setScreenShareSettings: (settings) =>
     set((state) => ({
       screenShareSettings: { ...state.screenShareSettings, ...settings },

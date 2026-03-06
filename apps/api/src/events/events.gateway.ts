@@ -30,7 +30,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(EventsGateway.name);
   private readonly voiceChannelMembers = new Map<
     string,
-    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean }>
+    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean; isCameraOn: boolean }>
   >();
 
   constructor(
@@ -193,6 +193,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           isMuted: boolean;
           isDeafened: boolean;
           isSpeaking: boolean;
+          isCameraOn: boolean;
         }[]
       > = {};
       for (const chId of voiceChannelIds) {
@@ -235,6 +236,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         isDeafened: false,
         isSpeaking: false,
         isScreenSharing: false,
+        isCameraOn: false,
       });
       const memberList = await this.getVoiceMembersWithProfile(
         members,
@@ -254,6 +256,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           isDeafened: false,
           isSpeaking: false,
           isScreenSharing: false,
+          isCameraOn: false,
         });
       this.server.to(SERVER_ROOM(serverId)).emit('voice:joined', {
         channelId: payload.channelId,
@@ -264,6 +267,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         isDeafened: false,
         isSpeaking: false,
         isScreenSharing: false,
+        isCameraOn: false,
       });
     } catch {
       // ignore: not a member or invalid channel
@@ -303,6 +307,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isDeafened?: boolean;
       isSpeaking?: boolean;
       isScreenSharing?: boolean;
+      isCameraOn?: boolean;
     },
   ) {
     const userId = (client.data as { userId?: string }).userId;
@@ -323,6 +328,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (typeof payload.isScreenSharing === 'boolean') {
       state.isScreenSharing = payload.isScreenSharing;
     }
+    if (typeof payload.isCameraOn === 'boolean') {
+      state.isCameraOn = payload.isCameraOn;
+    }
     if (state.isDeafened) {
       state.isMuted = true;
       state.isSpeaking = false;
@@ -338,6 +346,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isDeafened: state.isDeafened,
       isSpeaking: state.isSpeaking,
       isScreenSharing: state.isScreenSharing,
+      isCameraOn: state.isCameraOn,
     };
 
     this.server.to(CHANNEL_ROOM(payload.channelId)).emit('voice:status', statusPayload);
@@ -395,7 +404,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private async getVoiceMembersWithProfile(
     members: Map<
       string,
-      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean }
+      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean; isCameraOn: boolean }
     >,
   ): Promise<
     {
@@ -406,6 +415,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isDeafened: boolean;
       isSpeaking: boolean;
       isScreenSharing: boolean;
+      isCameraOn: boolean;
     }[]
   > {
     if (members.size === 0) return [];
@@ -421,6 +431,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isDeafened: members.get(u.id)?.isDeafened ?? false,
       isSpeaking: members.get(u.id)?.isSpeaking ?? false,
       isScreenSharing: members.get(u.id)?.isScreenSharing ?? false,
+      isCameraOn: members.get(u.id)?.isCameraOn ?? false,
     }));
   }
 }

@@ -14,6 +14,7 @@ export interface VoiceChannelMember {
   isDeafened: boolean;
   isSpeaking: boolean;
   isScreenSharing: boolean;
+  isCameraOn: boolean;
 }
 
 type VoiceStateByChannel = Record<string, VoiceChannelMember[]>;
@@ -52,6 +53,7 @@ function setupVoiceListeners(
     isDeafened?: boolean;
     isSpeaking?: boolean;
     isScreenSharing?: boolean;
+    isCameraOn?: boolean;
   }) => {
     if (!payload?.channelId || !payload?.userId) return;
     set((state) => {
@@ -70,6 +72,7 @@ function setupVoiceListeners(
                     isDeafened: payload.isDeafened ?? m.isDeafened,
                     isSpeaking: payload.isSpeaking ?? m.isSpeaking,
                     isScreenSharing: payload.isScreenSharing ?? m.isScreenSharing,
+                    isCameraOn: payload.isCameraOn ?? m.isCameraOn,
                   }
                 : m
             ),
@@ -89,6 +92,7 @@ function setupVoiceListeners(
               isDeafened: payload.isDeafened ?? false,
               isSpeaking: payload.isSpeaking ?? false,
               isScreenSharing: payload.isScreenSharing ?? false,
+              isCameraOn: payload.isCameraOn ?? false,
             },
           ],
         },
@@ -107,6 +111,7 @@ function setupVoiceListeners(
         isDeafened?: boolean;
         isSpeaking?: boolean;
         isScreenSharing?: boolean;
+        isCameraOn?: boolean;
       }[];
     }) => {
       if (!payload?.channelId || !Array.isArray(payload.members)) return;
@@ -121,6 +126,7 @@ function setupVoiceListeners(
             isDeafened: m.isDeafened ?? false,
             isSpeaking: m.isSpeaking ?? false,
             isScreenSharing: m.isScreenSharing ?? false,
+            isCameraOn: m.isCameraOn ?? false,
           })),
         },
       }));
@@ -135,6 +141,7 @@ function setupVoiceListeners(
       isDeafened: boolean;
       isSpeaking: boolean;
       isScreenSharing: boolean;
+      isCameraOn: boolean;
     }) => {
       if (!payload?.channelId || !payload?.userId) return;
       set((state) => {
@@ -151,6 +158,7 @@ function setupVoiceListeners(
                     isDeafened: payload.isDeafened,
                     isSpeaking: payload.isSpeaking,
                     isScreenSharing: payload.isScreenSharing,
+                    isCameraOn: payload.isCameraOn,
                   }
                 : m
             ),

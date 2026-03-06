@@ -5,7 +5,7 @@ import { useChannels, useMe } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
-import { Hash, Headphones, Link2, Mic, Plus, User } from 'lucide-react';
+import { Camera, Hash, Headphones, Link2, Mic, Plus, User } from 'lucide-react';
 import type { Channel } from '@/api/types';
 import { CreateChannelModal } from './CreateChannelModal';
 import { InviteModal } from './InviteModal';
@@ -84,6 +84,8 @@ export function ChannelList() {
           if (!serverId) return;
           if (ch.type === 'VOICE') {
             setActiveVoiceChannel(serverId, ch.id, ch.name);
+            setSelectedChannel(ch.id);
+            navigate(`/channels/${serverId}/${ch.id}`);
             return;
           }
           setSelectedChannel(ch.id);
@@ -179,6 +181,9 @@ export function ChannelList() {
                   <span className="ml-1 inline-flex items-center rounded bg-red-600 px-1 py-0.5 text-[9px] font-bold leading-none text-white">
                     YAYINDA
                   </span>
+                )}
+                {m.isCameraOn && (
+                  <Camera className="ml-1 h-3 w-3 shrink-0 text-emerald-400" />
                 )}
                 {(m.isMuted || m.isDeafened) && (
                   <span className="ml-auto inline-flex items-center gap-1">

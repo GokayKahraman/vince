@@ -14,8 +14,10 @@ import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store
 import { useVoiceChannel } from '@/api/use-voice-channel';
 import { useScreenShare } from '@/api/use-screen-share';
 import { useUserVolumeStore } from '@/store/use-user-volume-store';
+import { useCameraStreamStore } from '@/store/use-camera-stream-store';
 import { ScreenShareModal } from './ScreenShareModal';
 import { ScreenSharePopover } from './ScreenSharePopover';
+import { CameraPreviewModal } from './CameraPreviewModal';
 import type { ScreenShareSettings } from '@/store/use-voice-ui-store';
 
 export function VoiceControls() {
@@ -24,6 +26,8 @@ export function VoiceControls() {
   const { activeChannelId, activeChannelName, activeServerId } = useVoiceUiStore();
   const clearVoiceChannel = useVoiceUiStore((s) => s.clearVoiceChannel);
   const isScreenSharingGlobal = useVoiceUiStore((s) => s.isScreenSharing);
+  const isCameraOnGlobal = useVoiceUiStore((s) => s.isCameraOn);
+  const setCameraOn = useVoiceUiStore((s) => s.setCameraOn);
 
   const myUserId = user?.id;
 
@@ -38,6 +42,8 @@ export function VoiceControls() {
     leave,
     toggleMute,
     toggleDeafen,
+    startCamera,
+    stopCamera,
     peersRef,
   } = useVoiceChannel(activeChannelId ?? undefined, myUserId);
 
@@ -50,7 +56,11 @@ export function VoiceControls() {
   const setLocalScreenStreamStore = useScreenShareStreamStore((s) => s.setLocalStream);
   const clearScreenStreams = useScreenShareStreamStore((s) => s.clear);
 
-  // Sync participant video streams to the shared store
+  const setRemoteCameraStreams = useCameraStreamStore((s) => s.setRemoteStreams);
+  const setLocalCameraStream = useCameraStreamStore((s) => s.setLocalStream);
+  const clearCameraStreams = useCameraStreamStore((s) => s.clear);
+
+  // Sync participant video streams (screen share) to the shared store
   useEffect(() => {
     const streams = participants
       .filter((p) => p.videoStream)
@@ -62,6 +72,18 @@ export function VoiceControls() {
     setRemoteStreams(streams);
   }, [participants, setRemoteStreams]);
 
+  // Sync participant camera streams to the shared store
+  useEffect(() => {
+    const streams = participants
+      .filter((p) => p.cameraStream)
+      .map((p) => ({
+        userId: p.userId,
+        username: p.username,
+        stream: p.cameraStream!,
+      }));
+    setRemoteCameraStreams(streams);
+  }, [participants, setRemoteCameraStreams]);
+
   // Sync local screen stream
   useEffect(() => {
     setLocalScreenStreamStore(localScreenStream);
@@ -69,12 +91,16 @@ export function VoiceControls() {
 
   // Clear streams when leaving
   useEffect(() => {
-    if (!isJoined) clearScreenStreams();
-  }, [isJoined, clearScreenStreams]);
+    if (!isJoined) {
+      clearScreenStreams();
+      clearCameraStreams();
+    }
+  }, [isJoined, clearScreenStreams, clearCameraStreams]);
 
   const [screenShareModalOpen, setScreenShareModalOpen] = useState(false);
   const [screenSharePopoverOpen, setScreenSharePopoverOpen] = useState(false);
   const screenShareBtnRef = useRef<HTMLButtonElement>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
 
   // --- Ping measurement ---
   const socket = useSocketStore((s) => s.socket);
@@ -141,9 +167,30 @@ export function VoiceControls() {
     startScreenShare(settings);
   };
 
+  const handleCameraClick = () => {
+    if (isCameraOnGlobal) {
+      stopCamera();
+      setCameraOn(false);
+      setLocalCameraStream(null);
+    } else {
+      setCameraModalOpen(true);
+    }
+  };
+
+  const handleCameraStart = (stream: MediaStream) => {
+    startCamera(stream);
+    setCameraOn(true);
+    setLocalCameraStream(stream);
+  };
+
   const handleLeave = () => {
     setScreenSharePopoverOpen(false);
     if (isSharing) stopScreenShare();
+    if (isCameraOnGlobal) {
+      stopCamera();
+      setCameraOn(false);
+      setLocalCameraStream(null);
+    }
     leave();
     clearVoiceChannel();
   };
@@ -279,14 +326,26 @@ export function VoiceControls() {
               <Monitor className="h-4 w-4" />
             </button>
 
-            {/* Camera (placeholder) */}
+            {/* Camera */}
             <button
               type="button"
-              disabled
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground opacity-40"
-              title="Kamera (yakında)"
+              onClick={handleCameraClick}
+              disabled={!isJoined}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition disabled:opacity-40 ${
+                isCameraOnGlobal
+                  ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
+                  : 'text-muted-foreground hover:bg-white/10 hover:text-foreground'
+              }`}
+              title={isCameraOnGlobal ? 'Kamerayı kapat' : 'Kamerayı aç'}
             >
-              <Camera className="h-4 w-4" />
+              <span className="relative inline-flex h-4 w-4 items-center justify-center">
+                <Camera className="h-4 w-4" />
+                {!isCameraOnGlobal && isJoined && (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    <span className="block h-[2px] w-5 rotate-[-45deg] rounded bg-muted-foreground/60" />
+                  </span>
+                )}
+              </span>
             </button>
 
             {/* Disconnect */}
@@ -327,6 +386,12 @@ export function VoiceControls() {
         onClose={() => setScreenSharePopoverOpen(false)}
         onStop={handleStopScreenShare}
         anchorRef={screenShareBtnRef}
+      />
+
+      <CameraPreviewModal
+        open={cameraModalOpen}
+        onClose={() => setCameraModalOpen(false)}
+        onStart={handleCameraStart}
       />
     </div>
   );

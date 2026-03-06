@@ -6,6 +6,7 @@ export interface VoiceParticipant {
   username: string;
   stream?: MediaStream;
   videoStream?: MediaStream;
+  cameraStream?: MediaStream;
 }
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -25,6 +26,9 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
   const [isJoining, setIsJoining] = useState(false);
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const cameraSendersRef = useRef<Map<string, RTCRtpSender[]>>(new Map());
+  const remoteCameraStreamIdsRef = useRef<Map<string, string>>(new Map());
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -33,7 +37,7 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
   const isSpeakingRef = useRef(false);
 
   const emitVoiceStatus = useCallback(
-    (next: { isMuted?: boolean; isDeafened?: boolean; isSpeaking?: boolean }) => {
+    (next: { isMuted?: boolean; isDeafened?: boolean; isSpeaking?: boolean; isCameraOn?: boolean }) => {
       if (!channelId || !socket?.connected) return;
       socket.emit('voice:status', { channelId, ...next });
     },
@@ -46,6 +50,22 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
       const localStream = localStreamRef.current;
       if (localStream) {
         localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+      }
+
+      const cameraStream = cameraStreamRef.current;
+      if (cameraStream) {
+        const senders: RTCRtpSender[] = [];
+        cameraStream.getTracks().forEach((track) => {
+          senders.push(pc.addTrack(track, cameraStream));
+        });
+        cameraSendersRef.current.set(userId, senders);
+        if (socket?.connected) {
+          socket.emit('voice:signal', {
+            channelId,
+            toUserId: userId,
+            signal: { type: 'camera-info', streamId: cameraStream.id },
+          });
+        }
       }
 
       pc.onicecandidate = (e) => {
@@ -61,16 +81,22 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
       pc.ontrack = (e) => {
         const stream = e.streams[0];
         if (!stream) return;
-        const isVideo = e.track.kind === 'video';
-        setParticipants((prev) =>
-          prev.map((p) =>
-            p.userId === userId
-              ? isVideo
-                ? { ...p, videoStream: stream }
-                : { ...p, stream }
-              : p
-          )
-        );
+        if (e.track.kind === 'video') {
+          const isCamera = remoteCameraStreamIdsRef.current.get(userId) === stream.id;
+          setParticipants((prev) =>
+            prev.map((p) =>
+              p.userId === userId
+                ? isCamera
+                  ? { ...p, cameraStream: stream }
+                  : { ...p, videoStream: stream }
+                : p
+            )
+          );
+        } else {
+          setParticipants((prev) =>
+            prev.map((p) => (p.userId === userId ? { ...p, stream } : p))
+          );
+        }
       };
 
       pc.oniceconnectionstatechange = () => {
@@ -117,6 +143,10 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     }
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
+    cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+    cameraStreamRef.current = null;
+    cameraSendersRef.current.clear();
+    remoteCameraStreamIdsRef.current.clear();
     peersRef.current.forEach((pc) => pc.close());
     peersRef.current.clear();
     pendingCandidatesRef.current.clear();
@@ -127,7 +157,7 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     setIsMuted(false);
     setIsDeafened(false);
     isSpeakingRef.current = false;
-    emitVoiceStatus({ isSpeaking: false, isMuted: false, isDeafened: false });
+    emitVoiceStatus({ isSpeaking: false, isMuted: false, isDeafened: false, isCameraOn: false });
     setError(null);
   }, [channelId, socket, leaveChannel, emitVoiceStatus]);
 
@@ -170,6 +200,61 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
       return false;
     });
   }, [emitVoiceStatus]);
+
+  const startCamera = useCallback(
+    async (stream: MediaStream) => {
+      if (!channelId || !socket?.connected) return;
+      cameraStreamRef.current = stream;
+
+      for (const [peerId, pc] of peersRef.current.entries()) {
+        socket.emit('voice:signal', {
+          channelId,
+          toUserId: peerId,
+          signal: { type: 'camera-info', streamId: stream.id },
+        });
+
+        const senders: RTCRtpSender[] = [];
+        for (const track of stream.getTracks()) {
+          senders.push(pc.addTrack(track, stream));
+        }
+        cameraSendersRef.current.set(peerId, senders);
+
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          socket.emit('voice:signal', {
+            channelId,
+            toUserId: peerId,
+            signal: { type: 'offer', sdp: offer.sdp },
+          });
+        } catch (err) {
+          console.error('Camera renegotiation error for peer', peerId, err);
+        }
+      }
+
+      emitVoiceStatus({ isCameraOn: true });
+    },
+    [channelId, socket, emitVoiceStatus],
+  );
+
+  const stopCamera = useCallback(() => {
+    cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+    cameraStreamRef.current = null;
+
+    for (const [peerId, senders] of cameraSendersRef.current.entries()) {
+      const pc = peersRef.current.get(peerId);
+      if (pc) {
+        senders.forEach((sender) => {
+          try { pc.removeTrack(sender); } catch { /* peer may be closed */ }
+        });
+      }
+    }
+    cameraSendersRef.current.clear();
+
+    if (channelId && socket?.connected) {
+      emitVoiceStatus({ isCameraOn: false });
+    }
+  }, [channelId, socket, emitVoiceStatus]);
 
   useEffect(() => {
     if (!isJoined || !channelId || isMuted || isDeafened) {
@@ -295,9 +380,15 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     const onVoiceSignal = async (payload: {
       channelId: string;
       fromUserId: string;
-      signal: { type: string; sdp?: string; candidate?: RTCIceCandidateInit };
+      signal: { type: string; sdp?: string; candidate?: RTCIceCandidateInit; streamId?: string };
     }) => {
       if (payload.channelId !== channelId || payload.fromUserId === myUserId) return;
+
+      if (payload.signal.type === 'camera-info' && payload.signal.streamId) {
+        remoteCameraStreamIdsRef.current.set(payload.fromUserId, payload.signal.streamId);
+        return;
+      }
+
       let pc = peersRef.current.get(payload.fromUserId);
       if (!pc && payload.signal.type === 'offer') {
         pc = createPeerConnection(payload.fromUserId, channelId);
@@ -379,7 +470,10 @@ export function useVoiceChannel(channelId: string | undefined, myUserId: string 
     leave,
     toggleMute,
     toggleDeafen,
+    startCamera,
+    stopCamera,
     peersRef,
     localStreamRef,
+    cameraStreamRef,
   };
 }
