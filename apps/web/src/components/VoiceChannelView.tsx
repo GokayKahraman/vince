@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Headphones, Mic, Monitor, User } from 'lucide-react';
+import { Camera, Headphones, Maximize2, Mic, Monitor, User, X } from 'lucide-react';
 import { useSocketStore, type VoiceChannelMember } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
@@ -28,13 +28,18 @@ function hashColor(userId: string): string {
   return TILE_COLORS[Math.abs(hash) % TILE_COLORS.length];
 }
 
-function getGridClass(count: number): string {
-  if (count <= 1) return 'grid-cols-1';
-  if (count <= 2) return 'grid-cols-2';
-  if (count <= 4) return 'grid-cols-2 grid-rows-2';
-  if (count <= 6) return 'grid-cols-3 grid-rows-2';
-  if (count <= 9) return 'grid-cols-3 grid-rows-3';
-  return 'grid-cols-4';
+/** Wide mode: card width for PiP and bottom strip (16:9 cards) */
+const WIDE_MODE_CARD_WIDTH = 200;
+
+function computeGrid(count: number): { cols: number; rows: number } {
+  if (count <= 1) return { cols: 1, rows: 1 };
+  if (count <= 2) return { cols: 2, rows: 1 };
+  if (count <= 4) return { cols: 2, rows: 2 };
+  if (count <= 6) return { cols: 3, rows: 2 };
+  if (count <= 9) return { cols: 3, rows: 3 };
+  if (count <= 12) return { cols: 4, rows: 3 };
+  if (count <= 16) return { cols: 4, rows: 4 };
+  return { cols: 5, rows: Math.ceil(count / 5) };
 }
 
 interface VoiceChannelViewProps {
@@ -58,9 +63,12 @@ export function VoiceChannelView({ channelId, channelName }: VoiceChannelViewPro
   const localCameraStream = useCameraStreamStore((s) => s.localStream);
 
   const [fullscreenKey, setFullscreenKey] = useState<string | null>(null);
+  /** Wide mode: null = normal grid; screen key or userId = spotlight on top */
+  const [spotlight, setSpotlight] = useState<{ type: 'screen'; key: string } | { type: 'user'; userId: string } | null>(
+    null,
+  );
 
   const screenSharingMembers = members.filter((m) => m.isScreenSharing);
-  const hasScreenShare = screenSharingMembers.length > 0 || isScreenSharingLocal;
 
   const getCameraStream = (userId: string): MediaStream | null => {
     if (userId === myUserId && isCameraOnLocal) return localCameraStream;
@@ -71,6 +79,39 @@ export function VoiceChannelView({ channelId, channelName }: VoiceChannelViewPro
     if (userId === myUserId && isScreenSharingLocal) return localScreenStream;
     return remoteScreenStreams.find((s) => s.userId === userId)?.stream ?? null;
   };
+
+  const activeScreenShares: Array<{
+    member: VoiceChannelMember | null;
+    stream: MediaStream;
+    isSelf: boolean;
+    key: string;
+  }> = [];
+
+  for (const m of screenSharingMembers) {
+    const stream = getScreenStream(m.userId);
+    if (stream) {
+      activeScreenShares.push({ member: m, stream, isSelf: m.userId === myUserId, key: `screen-${m.userId}` });
+    }
+  }
+  if (isScreenSharingLocal && !screenSharingMembers.some((m) => m.userId === myUserId) && localScreenStream) {
+    activeScreenShares.push({ member: null, stream: localScreenStream, isSelf: true, key: 'screen-local' });
+  }
+
+  const isWideMode = spotlight !== null;
+
+  const pipInfo = (() => {
+    if (!spotlight || spotlight.type !== 'screen') return null;
+    const share = activeScreenShares.find((s) => s.key === spotlight.key);
+    if (!share) return null;
+    const sharerId = share.member?.userId ?? (share.isSelf ? myUserId : null);
+    if (!sharerId) return null;
+    const stream = getCameraStream(sharerId);
+    if (!stream) return null;
+    return { stream, username: share.isSelf ? 'Sen' : share.member?.username ?? '', isSelf: share.isSelf };
+  })();
+
+  const spotlightScreenShare = isWideMode && spotlight?.type === 'screen' ? activeScreenShares.find((s) => s.key === spotlight.key) : null;
+  const spotlightUser = isWideMode && spotlight?.type === 'user' ? members.find((m) => m.userId === spotlight.userId) : null;
 
   if (members.length === 0) {
     return (
@@ -86,61 +127,125 @@ export function VoiceChannelView({ channelId, channelName }: VoiceChannelViewPro
     );
   }
 
+  const totalCards = activeScreenShares.length + members.length;
+  const { cols, rows } = computeGrid(totalCards);
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-zinc-900">
       {/* Header */}
-      <div className="flex items-center gap-2 border-b border-white/10 px-4 py-2.5">
+      <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-2.5">
         <Mic className="h-4 w-4 text-muted-foreground" />
         <h2 className="text-sm font-semibold text-foreground">{channelName}</h2>
         <span className="text-xs text-muted-foreground">({members.length})</span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2">
-        {/* Screen share spotlight */}
-        {hasScreenShare && (
-          <div className="space-y-2">
-            {screenSharingMembers.map((m) => {
-              const stream = getScreenStream(m.userId);
-              if (!stream) return null;
-              const key = `screen-${m.userId}`;
-              return (
-                <ScreenShareTile
-                  key={key}
-                  member={m}
-                  stream={stream}
-                  isSelf={m.userId === myUserId}
-                  onWatch={() => setWatchingUserId(m.userId)}
-                  isFullscreen={fullscreenKey === key}
-                  onToggleFullscreen={() => setFullscreenKey((k) => (k === key ? null : key))}
-                />
-              );
-            })}
-            {isScreenSharingLocal && !screenSharingMembers.some((m) => m.userId === myUserId) && localScreenStream && (
-              <ScreenShareTile
-                key="screen-local"
-                member={null}
-                stream={localScreenStream}
-                isSelf
-                onWatch={() => {}}
-                isFullscreen={fullscreenKey === 'screen-local'}
-                onToggleFullscreen={() => setFullscreenKey((k) => (k === 'screen-local' ? null : 'screen-local'))}
-              />
-            )}
-          </div>
-        )}
+      {/* Stage: 16:9 aspect ratio container */}
+      <div className="flex flex-1 min-h-0 w-full items-center justify-center p-2">
+        <div className="aspect-video h-full max-h-full w-full max-w-full min-h-0 overflow-hidden rounded-lg bg-zinc-800">
+          {isWideMode ? (
+            /* Wide mode: spotlight on top, participants strip below */
+            <div className="flex h-full w-full flex-col gap-1">
+              {/* Spotlight area (screen or user) */}
+              <div className="relative flex-1 min-h-0 min-w-0 rounded-lg overflow-hidden bg-black">
+                {spotlightScreenShare && (
+                  <>
+                    <ScreenShareTile
+                      member={spotlightScreenShare.member}
+                      stream={spotlightScreenShare.stream}
+                      isSelf={spotlightScreenShare.isSelf}
+                      onWatch={() => {
+                        if (spotlightScreenShare.member) setWatchingUserId(spotlightScreenShare.member.userId);
+                      }}
+                      isFullscreen={fullscreenKey === spotlightScreenShare.key}
+                      onToggleFullscreen={() =>
+                        setFullscreenKey((k) => (k === spotlightScreenShare.key ? null : spotlightScreenShare.key))
+                      }
+                      showFullscreenButton
+                    />
+                    {pipInfo && (
+                      <PipCameraOverlay {...pipInfo} cardWidth={WIDE_MODE_CARD_WIDTH} />
+                    )}
+                  </>
+                )}
+                {spotlightUser && (
+                  <UserTile
+                    member={spotlightUser}
+                    cameraStream={getCameraStream(spotlightUser.userId)}
+                    isSelf={spotlightUser.userId === myUserId}
+                    isFullscreen={false}
+                    onToggleFullscreen={() => {}}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSpotlight(null)}
+                  className="absolute top-2 right-2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+                  aria-label="Wide moddan çık"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-        {/* User tiles grid */}
-        <div className={`grid flex-1 gap-2 ${getGridClass(members.length)}`}>
-          {members.map((m) => (
-            <UserTile
-              key={m.userId}
-              member={m}
-              cameraStream={getCameraStream(m.userId)}
-              isSelf={m.userId === myUserId}
-              isFullscreen={fullscreenKey === `user-${m.userId}`}
-              onToggleFullscreen={() => setFullscreenKey((k) => (k === `user-${m.userId}` ? null : `user-${m.userId}`))}
-            />
-          ))}
+              {/* Participant strip below */}
+              <div
+                className="shrink-0 flex gap-2 overflow-x-auto overflow-y-hidden py-1"
+                style={{ height: (WIDE_MODE_CARD_WIDTH * 9) / 16 + 8 }}
+              >
+                {members.map((m) => (
+                  <UserTile
+                    key={m.userId}
+                    member={m}
+                    cameraStream={getCameraStream(m.userId)}
+                    isSelf={m.userId === myUserId}
+                    compact
+                    compactCardWidth={WIDE_MODE_CARD_WIDTH}
+                    isFullscreen={false}
+                    onToggleFullscreen={() => setSpotlight({ type: 'user', userId: m.userId })}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            /* Normal mode: all cards (screen shares + users) same size 16:9 */
+            <div
+              className="grid h-full w-full gap-2 p-1"
+              style={{
+                gridTemplateColumns: `repeat(${cols}, 1fr)`,
+                gridTemplateRows: `repeat(${rows}, 1fr)`,
+              }}
+            >
+              {activeScreenShares.map((share) => (
+                <div key={share.key} className="min-h-0 min-w-0 flex items-center justify-center aspect-video">
+                  <div className="aspect-video h-full w-full max-h-full max-w-full min-h-0 overflow-hidden rounded-xl">
+                    <ScreenShareTile
+                      member={share.member}
+                      stream={share.stream}
+                      isSelf={share.isSelf}
+                      onWatch={() => {
+                        if (share.member) setWatchingUserId(share.member.userId);
+                      }}
+                      isFullscreen={false}
+                      onToggleFullscreen={() => setSpotlight({ type: 'screen', key: share.key })}
+                      showFullscreenButton={false}
+                    />
+                  </div>
+                </div>
+              ))}
+              {members.map((m) => (
+                <div key={m.userId} className="min-h-0 min-w-0 flex items-center justify-center aspect-video">
+                  <div className="aspect-video h-full w-full max-h-full max-w-full min-h-0">
+                    <UserTile
+                      member={m}
+                      cameraStream={getCameraStream(m.userId)}
+                      isSelf={m.userId === myUserId}
+                      isFullscreen={false}
+                      onToggleFullscreen={() => setSpotlight({ type: 'user', userId: m.userId })}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -168,11 +273,15 @@ function UserTile({
   member,
   cameraStream,
   isSelf,
+  compact,
+  compactCardWidth,
   onToggleFullscreen,
 }: {
   member: VoiceChannelMember;
   cameraStream: MediaStream | null;
   isSelf: boolean;
+  compact?: boolean;
+  compactCardWidth?: number;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
 }) {
@@ -190,9 +299,16 @@ function UserTile({
     <button
       type="button"
       onClick={onToggleFullscreen}
-      className={`relative flex min-h-[140px] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl ${bgColor} ${
-        member.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-zinc-900' : ''
-      } transition-shadow duration-200 hover:ring-2 hover:ring-white/30 focus:outline-none focus:ring-2 focus:ring-white/50`}
+      className={[
+        'relative flex cursor-pointer items-center justify-center overflow-hidden rounded-xl transition-shadow duration-200',
+        bgColor,
+        compact
+          ? 'aspect-video shrink-0 h-full w-full'
+          : 'h-full w-full min-h-0',
+        member.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-zinc-900' : '',
+        'hover:ring-2 hover:ring-white/30 focus:outline-none focus:ring-2 focus:ring-white/50',
+      ].join(' ')}
+      style={compact && compactCardWidth != null ? { width: compactCardWidth, height: (compactCardWidth * 9) / 16 } : undefined}
     >
       {cameraStream ? (
         <video
@@ -200,7 +316,7 @@ function UserTile({
           autoPlay
           playsInline
           muted={isSelf}
-          className="absolute inset-0 h-full w-full object-cover"
+          className="absolute inset-0 h-full w-full object-contain"
           style={isSelf ? { transform: 'scaleX(-1)' } : undefined}
         />
       ) : (
@@ -209,17 +325,17 @@ function UserTile({
             <img
               src={member.avatarUrl}
               alt={member.username}
-              className={`h-16 w-16 rounded-full object-cover ${
+              className={`${compact ? 'h-10 w-10' : 'h-16 w-16'} rounded-full object-cover ${
                 member.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-transparent' : ''
               }`}
             />
           ) : (
             <div
-              className={`flex h-16 w-16 items-center justify-center rounded-full bg-zinc-700 ${
+              className={`flex ${compact ? 'h-10 w-10' : 'h-16 w-16'} items-center justify-center rounded-full bg-zinc-700 ${
                 member.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-transparent' : ''
               }`}
             >
-              <User className="h-8 w-8 text-muted-foreground" />
+              <User className={`${compact ? 'h-5 w-5' : 'h-8 w-8'} text-muted-foreground`} />
             </div>
           )}
         </div>
@@ -231,14 +347,9 @@ function UserTile({
           {member.username}
           {isSelf && <span className="ml-1 text-white/50">(Sen)</span>}
         </span>
-
         <div className="ml-auto flex items-center gap-1">
-          {member.isScreenSharing && (
-            <Monitor className="h-3.5 w-3.5 text-red-400" />
-          )}
-          {member.isCameraOn && (
-            <Camera className="h-3.5 w-3.5 text-emerald-400" />
-          )}
+          {member.isScreenSharing && <Monitor className="h-3.5 w-3.5 text-red-400" />}
+          {member.isCameraOn && <Camera className="h-3.5 w-3.5 text-emerald-400" />}
           {member.isMuted && (
             <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center text-red-400">
               <Mic className="h-3.5 w-3.5" />
@@ -261,12 +372,15 @@ function UserTile({
   );
 }
 
+/* ─────────────────────── Screen Share Tile ─────────────────────── */
+
 function ScreenShareTile({
   member,
   stream,
   isSelf,
   onWatch,
   onToggleFullscreen,
+  showFullscreenButton = false,
 }: {
   member: VoiceChannelMember | null;
   stream: MediaStream;
@@ -274,6 +388,7 @@ function ScreenShareTile({
   onWatch: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  showFullscreenButton?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -284,19 +399,20 @@ function ScreenShareTile({
   }, [stream]);
 
   return (
-    <button
-      type="button"
-      onClick={onToggleFullscreen}
-      className="relative w-full cursor-pointer overflow-hidden rounded-xl bg-black text-left focus:outline-none focus:ring-2 focus:ring-white/50"
-      style={{ minHeight: '200px', maxHeight: '45vh' }}
-    >
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted={isSelf}
-        className="h-full w-full object-contain"
-      />
+    <div className="relative h-full w-full overflow-hidden bg-black">
+      <button
+        type="button"
+        onClick={() => !showFullscreenButton && onToggleFullscreen()}
+        className="relative h-full w-full cursor-pointer overflow-hidden text-left focus:outline-none focus:ring-2 focus:ring-white/50 focus:ring-offset-0"
+      >
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted={isSelf}
+          className="h-full w-full object-contain"
+        />
+      </button>
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/70 to-transparent px-4 py-3">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -306,24 +422,84 @@ function ScreenShareTile({
             {isSelf ? 'Sen' : member?.username ?? ''}
           </span>
         </div>
-        {!isSelf && (
-          <span
-            role="button"
-            tabIndex={0}
-            onClick={(e) => {
-              e.stopPropagation();
-              onWatch();
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && onWatch()}
-            className="rounded-md bg-white/20 px-3 py-1 text-xs font-medium text-white hover:bg-white/30"
-          >
-            Yayını İzle
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {!isSelf && (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                onWatch();
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && onWatch()}
+              className="rounded-md bg-white/20 px-3 py-1 text-xs font-medium text-white hover:bg-white/30"
+            >
+              Yayını İzle
+            </span>
+          )}
+          {showFullscreenButton && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFullscreen();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-md bg-white/20 text-white hover:bg-white/30"
+              aria-label="Tam ekran"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
-    </button>
+    </div>
   );
 }
+
+/* ─────────────────────── PiP Camera Overlay ─────────────────────── */
+
+function PipCameraOverlay({
+  stream,
+  username,
+  isSelf,
+  cardWidth = WIDE_MODE_CARD_WIDTH,
+}: {
+  stream: MediaStream;
+  username: string;
+  isSelf: boolean;
+  cardWidth?: number;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+    }
+  }, [stream]);
+
+  const height = (cardWidth * 9) / 16;
+
+  return (
+    <div
+      className="absolute top-3 right-3 z-10 overflow-hidden rounded-lg bg-zinc-800 shadow-xl ring-1 ring-white/10"
+      style={{ width: cardWidth, height }}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={isSelf}
+        className="h-full w-full object-contain"
+        style={isSelf ? { transform: 'scaleX(-1)' } : undefined}
+      />
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-2 py-1">
+        <span className="text-[11px] font-medium text-white">{username}</span>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────── Fullscreen Overlay ─────────────────────── */
 
 interface FullscreenOverlayProps {
   fullscreenKey: string;
@@ -405,9 +581,7 @@ function FullscreenUserContent({
   }, [cameraStream]);
 
   return (
-    <div
-      className={`flex h-full w-full flex-col items-center justify-center ${bgColor}`}
-    >
+    <div className={`flex h-full w-full flex-col items-center justify-center ${bgColor}`}>
       {cameraStream ? (
         <video
           ref={videoRef}
