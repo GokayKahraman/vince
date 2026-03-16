@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma.service';
 
 const DM_MESSAGE_INCLUDE = {
@@ -18,7 +19,10 @@ const DM_MESSAGE_INCLUDE = {
 
 @Injectable()
 export class DmsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   async getOrCreateConversation(userId: string, targetUserId: string) {
     if (userId === targetUserId) {
@@ -135,7 +139,7 @@ export class DmsService {
       throw new BadRequestException('Message cannot be empty');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const { message, participants } = await this.prisma.$transaction(async (tx) => {
       const message = await tx.dmMessage.create({
         data: {
           conversationId,
@@ -144,12 +148,41 @@ export class DmsService {
         },
         include: DM_MESSAGE_INCLUDE,
       });
-      await tx.dmConversation.update({
+      const conversation = await tx.dmConversation.update({
         where: { id: conversationId },
         data: { lastMessageAt: message.createdAt },
+        include: {
+          participants: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  avatarUrl: true,
+                },
+              },
+            },
+          },
+        },
       });
-      return message;
+      return { message, participants: conversation.participants };
     });
+
+    const participantUserIds = participants.map((participant) => participant.userId);
+    const notificationTargetUserIds = participantUserIds.filter((id) => id !== userId);
+
+    this.eventEmitter.emit('dm.message.created', {
+      message,
+      targetUserIds: participantUserIds,
+    });
+    this.eventEmitter.emit('dm.conversation.updated', {
+      conversationId,
+      lastMessageAt: message.createdAt,
+      participants: participants.map((participant) => participant.user),
+      lastMessage: message,
+      targetUserIds: participantUserIds,
+    });
+    return message;
   }
 
   async ensureParticipant(conversationId: string, userId: string) {

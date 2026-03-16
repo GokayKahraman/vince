@@ -4,6 +4,7 @@ import { Menu } from 'lucide-react';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useServers, useMe, useLogout } from '@/api/queries';
+import { useSocialSocket } from '@/api/use-social-socket';
 import type { Server } from '@/api/types';
 import { getToken } from '@/api/client';
 import { ServerSidebar } from '@/components/ServerSidebar';
@@ -27,6 +28,8 @@ export default function AppLayout() {
     : isHomeRoute
       ? 'Ana Sayfa'
       : '';
+
+  useSocialSocket(me?.user?.id);
 
   // Connect socket when user is logged in
   useEffect(() => {

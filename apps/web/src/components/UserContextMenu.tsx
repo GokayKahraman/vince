@@ -61,6 +61,7 @@ export function UserContextMenu({
     if (x < 0) x = 8;
     if (y < 0) y = 8;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMenuPos({ x, y });
   }, [position]);
 

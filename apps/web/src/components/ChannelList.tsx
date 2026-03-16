@@ -48,6 +48,8 @@ export function ChannelList() {
   const subscribeToServer = useSocketStore((s) => s.subscribeToServer);
   const isSocketConnected = useSocketStore((s) => s.isConnected);
   const voiceStateByChannel = useSocketStore((s) => s.voiceStateByChannel);
+  const incomingFriendRequestCount = useSocketStore((s) => s.incomingFriendRequestCount);
+  const dmUnreadByConversation = useSocketStore((s) => s.dmUnreadByConversation);
   const { data: channels, isLoading } = useChannels(
     selectedServerId ?? undefined,
     Boolean(selectedServerId),
@@ -78,6 +80,11 @@ export function ChannelList() {
           >
             <User className="h-4 w-4 shrink-0" />
             <span>Arkadaslar</span>
+            {incomingFriendRequestCount > 0 && (
+              <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                {incomingFriendRequestCount}
+              </span>
+            )}
           </button>
           <p className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Direkt Mesajlar
@@ -97,6 +104,11 @@ export function ChannelList() {
                 }`}
               >
                 <span className="truncate">@{conversation.peer?.username ?? 'DM'}</span>
+                {(dmUnreadByConversation[conversation.id] ?? 0) > 0 && (
+                  <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {dmUnreadByConversation[conversation.id]}
+                  </span>
+                )}
               </button>
             ))
           )}

@@ -18,6 +18,7 @@ import type {
   User,
 } from './types';
 import { apiFetch, clearToken, setToken } from './client';
+import { useSocketStore } from '@/store/use-socket-store';
 
 // Auth
 export function useMe() {
@@ -279,18 +280,20 @@ export function useUserSearch(q: string, enabled = true) {
 
 // Friends
 export function useFriends() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
   return useQuery({
     queryKey: ['friends'],
     queryFn: () => apiFetch<Friend[]>('/friends'),
-    refetchInterval: 30_000,
+    refetchInterval: isSocketConnected ? 10 * 60_000 : 30_000,
   });
 }
 
 export function useFriendRequests() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
   return useQuery({
     queryKey: ['friends', 'requests'],
     queryFn: () => apiFetch<FriendRequestsResponse>('/friends/requests'),
-    refetchInterval: 15_000,
+    refetchInterval: isSocketConnected ? 5 * 60_000 : 15_000,
   });
 }
 
@@ -343,10 +346,11 @@ export function useRejectFriendRequest() {
 
 // DMs
 export function useDmConversations() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
   return useQuery({
     queryKey: ['dms'],
     queryFn: () => apiFetch<DmConversation[]>('/dms'),
-    refetchInterval: 10_000,
+    refetchInterval: isSocketConnected ? 5 * 60_000 : 10_000,
   });
 }
 

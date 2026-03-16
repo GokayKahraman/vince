@@ -5,6 +5,7 @@ import { useDmConversations, useDmMessages, useSendDmMessage } from '@/api/queri
 import { useDmSocket } from '@/api/use-dm-socket';
 import { useDirectCall } from '@/api/use-direct-call';
 import { useMe } from '@/api/queries';
+import { useSocketStore } from '@/store/use-socket-store';
 
 export default function DmView() {
   const navigate = useNavigate();
@@ -18,7 +19,13 @@ export default function DmView() {
 
   const { data, isLoading } = useDmMessages(conversationId);
   const sendMessage = useSendDmMessage(conversationId);
+  const resetDmUnread = useSocketStore((s) => s.resetDmUnread);
   useDmSocket(conversationId);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    resetDmUnread(conversationId);
+  }, [conversationId, resetDmUnread]);
 
   const {
     incomingCall,

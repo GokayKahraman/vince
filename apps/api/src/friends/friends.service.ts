@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PresenceService } from '../presence/presence.service';
 import { PrismaService } from '../prisma.service';
 
@@ -15,6 +16,7 @@ export class FriendsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly presenceService: PresenceService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async listFriends(userId: string) {
@@ -134,6 +136,19 @@ export class FriendsService {
           },
         });
 
+    const sender = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, username: true, avatarUrl: true },
+    });
+
+    this.eventEmitter.emit('friend.request.created', {
+      requestId: request.id,
+      senderId: userId,
+      receiverId: targetUserId,
+      createdAt: request.createdAt,
+      sender: sender ?? { id: userId, username: 'Unknown', avatarUrl: null },
+    });
+
     return {
       accepted: false,
       requestId: request.id,
@@ -145,6 +160,10 @@ export class FriendsService {
   async acceptRequest(userId: string, requestId: string) {
     const request = await this.prisma.friendRequest.findUnique({
       where: { id: requestId },
+      include: {
+        sender: { select: { id: true, username: true, avatarUrl: true } },
+        receiver: { select: { id: true, username: true, avatarUrl: true } },
+      },
     });
     if (!request || request.receiverId !== userId) {
       throw new NotFoundException('Friend request not found');
@@ -170,12 +189,25 @@ export class FriendsService {
       });
     });
 
+    this.eventEmitter.emit('friend.request.resolved', {
+      requestId: request.id,
+      status: 'ACCEPTED',
+      senderId: request.senderId,
+      receiverId: request.receiverId,
+      sender: request.sender,
+      receiver: request.receiver,
+    });
+
     return { success: true };
   }
 
   async rejectRequest(userId: string, requestId: string) {
     const request = await this.prisma.friendRequest.findUnique({
       where: { id: requestId },
+      include: {
+        sender: { select: { id: true, username: true, avatarUrl: true } },
+        receiver: { select: { id: true, username: true, avatarUrl: true } },
+      },
     });
     if (!request || request.receiverId !== userId) {
       throw new NotFoundException('Friend request not found');
@@ -190,6 +222,14 @@ export class FriendsService {
         status: 'REJECTED',
         respondedAt: new Date(),
       },
+    });
+    this.eventEmitter.emit('friend.request.resolved', {
+      requestId: request.id,
+      status: 'REJECTED',
+      senderId: request.senderId,
+      receiverId: request.receiverId,
+      sender: request.sender,
+      receiver: request.receiver,
     });
     return { success: true };
   }
