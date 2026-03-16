@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useChannels, useMe } from '@/api/queries';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useChannels, useDmConversations, useMe, useOpenDmConversation, useSendFriendRequest } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
@@ -17,6 +17,7 @@ import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
 export function ChannelList() {
   const { serverId } = useParams<{ serverId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
@@ -33,6 +34,9 @@ export function ChannelList() {
     position: { x: number; y: number };
   } | null>(null);
   const setUserVolume = useUserVolumeStore((s) => s.setUserVolume);
+  const sendFriendRequest = useSendFriendRequest();
+  const openDmConversation = useOpenDmConversation();
+  const { data: dmConversations = [] } = useDmConversations();
   const { data: me } = useMe();
   const myUserId = me?.user?.id;
   const selectedServerId = useAppStore((s) => s.selectedServerId);
@@ -48,12 +52,58 @@ export function ChannelList() {
     selectedServerId ?? undefined,
     Boolean(selectedServerId),
   );
+  const isHomeMode = location.pathname.startsWith('/channels/@me');
 
   useEffect(() => {
     if (selectedServerId && isSocketConnected) {
       subscribeToServer(selectedServerId);
     }
   }, [selectedServerId, isSocketConnected, subscribeToServer]);
+
+  if (isHomeMode) {
+    return (
+      <div className="flex w-60 flex-col border-r border-sidebar-border bg-sidebar">
+        <div className="border-b border-sidebar-border px-4 py-3">
+          <h2 className="text-sm font-semibold">Arkadaslar ve DM</h2>
+        </div>
+        <nav className="flex-1 overflow-y-auto p-2">
+          <button
+            type="button"
+            onClick={() => navigate('/channels/@me/friends')}
+            className={`mb-2 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition ${
+              location.pathname === '/channels/@me/friends' || location.pathname === '/channels/@me'
+                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                : 'text-sidebar-foreground hover:bg-sidebar-accent/50'
+            }`}
+          >
+            <User className="h-4 w-4 shrink-0" />
+            <span>Arkadaslar</span>
+          </button>
+          <p className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Direkt Mesajlar
+          </p>
+          {dmConversations.length === 0 ? (
+            <p className="px-2 py-1 text-sm text-muted-foreground">Henuz DM yok.</p>
+          ) : (
+            dmConversations.map((conversation) => (
+              <button
+                key={conversation.id}
+                type="button"
+                onClick={() => navigate(`/channels/@me/dm/${conversation.id}`)}
+                className={`mt-0.5 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition ${
+                  location.pathname === `/channels/@me/dm/${conversation.id}`
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground hover:bg-sidebar-accent/50'
+                }`}
+              >
+                <span className="truncate">@{conversation.peer?.username ?? 'DM'}</span>
+              </button>
+            ))
+          )}
+        </nav>
+      </div>
+    );
+  }
 
   if (!selectedServerId) {
     return (
@@ -169,11 +219,11 @@ export function ChannelList() {
                   />
                 ) : (
                   <div
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted ${
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted ${
                       m.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-sidebar' : ''
                     }`}
                   >
-                    <User className="h-2.5 w-2.5" />
+                    <User className="h-6 w-6" />
                   </div>
                 )}
                 <span className="truncate">{m.username}</span>
@@ -276,6 +326,27 @@ export function ChannelList() {
           isSelf={contextMenu.user.userId === myUserId}
           onClose={() => setContextMenu(null)}
           onVolumeChange={setUserVolume}
+          onSendMessage={() => {
+            openDmConversation.mutate(contextMenu.user.userId, {
+              onSuccess: (conversation) => {
+                setContextMenu(null);
+                navigate(`/channels/@me/dm/${conversation.id}`);
+              },
+            });
+          }}
+          onCall={(mode) => {
+            openDmConversation.mutate(contextMenu.user.userId, {
+              onSuccess: (conversation) => {
+                setContextMenu(null);
+                navigate(`/channels/@me/dm/${conversation.id}?call=${mode}`);
+              },
+            });
+          }}
+          onAddFriend={() => {
+            sendFriendRequest.mutate(contextMenu.user.userId, {
+              onSuccess: () => setContextMenu(null),
+            });
+          }}
         />
       )}
       {hoveredStreamer &&

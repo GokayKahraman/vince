@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useServers } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
-import { Plus } from 'lucide-react';
+import { House, Plus } from 'lucide-react';
 import type { Server } from '@/api/types';
 import { CreateServerModal } from './CreateServerModal';
 
 export function ServerSidebar() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const { data: servers, isLoading } = useServers();
   const selectedServerId = useAppStore((s) => s.selectedServerId);
@@ -23,9 +24,25 @@ export function ServerSidebar() {
   }
 
   const list = (servers ?? []) as Server[];
+  const isHome = location.pathname.startsWith('/channels/@me');
 
   return (
     <div className="flex w-16 flex-col items-center gap-2 border-r border-sidebar-border bg-sidebar p-2">
+      <button
+        type="button"
+        onClick={() => {
+          setSelectedServer(null);
+          navigate('/channels/@me/friends');
+        }}
+        className={`flex h-12 w-12 items-center justify-center rounded-full transition hover:rounded-2xl ${
+          isHome
+            ? 'bg-primary text-primary-foreground'
+            : 'bg-muted text-muted-foreground hover:bg-sidebar-accent'
+        }`}
+        title="Ana Sayfa"
+      >
+        <House className="h-5 w-5" />
+      </button>
       <button
         type="button"
         onClick={() => setCreateModalOpen(true)}

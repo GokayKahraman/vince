@@ -6,12 +6,15 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
+import { DmsModule } from './dms/dms.module';
 import { EventsModule } from './events/events.module';
+import { FriendsModule } from './friends/friends.module';
 import { InvitesModule } from './invites/invites.module';
 import { MessagesModule } from './messages/messages.module';
 import { PresenceModule } from './presence/presence.module';
 import { PrismaModule } from './prisma.module';
 import { ServersModule } from './servers/servers.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -25,6 +28,9 @@ import { ServersModule } from './servers/servers.module';
     PresenceModule,
     PrismaModule,
     AuthModule,
+    UsersModule,
+    FriendsModule,
+    DmsModule,
     InvitesModule,
     ServersModule,
     MessagesModule,

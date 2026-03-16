@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ChevronRight,
-  Headphones,
   Mic,
   MonitorOff,
   Phone,
+  Video,
   Send,
-  ShieldCheck,
   UserPlus,
   UserRound,
-  VolumeX,
 } from 'lucide-react';
 import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
@@ -28,6 +25,9 @@ interface UserContextMenuProps {
   isSelf: boolean;
   onClose: () => void;
   onVolumeChange?: (userId: string, volume: number) => void;
+  onSendMessage?: () => void;
+  onCall?: (mode: 'audio' | 'video') => void;
+  onAddFriend?: () => void;
 }
 
 export function UserContextMenu({
@@ -36,12 +36,14 @@ export function UserContextMenu({
   isSelf,
   onClose,
   onVolumeChange,
+  onSendMessage,
+  onCall,
+  onAddFriend,
 }: UserContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const storedVolume = useUserVolumeStore((s) => s.volumes[user.userId] ?? 1);
   const [userVolume, setUserVolume] = useState(Math.round(storedVolume * 100));
   const [localMute, setLocalMute] = useState(false);
-  const [localDeafen, setLocalDeafen] = useState(false);
   const [localVideoOff, setLocalVideoOff] = useState(false);
   const [menuPos, setMenuPos] = useState(position);
 
@@ -98,8 +100,30 @@ export function UserContextMenu({
 
       {!isSelf && (
         <>
-          <MenuItem icon={<Send className="h-4 w-4" />} label="Mesaj Gönder" onClick={onClose} />
-          <MenuItem icon={<Phone className="h-4 w-4" />} label="Ara" onClick={onClose} />
+          <MenuItem
+            icon={<Send className="h-4 w-4" />}
+            label="Mesaj Gonder"
+            onClick={() => {
+              onSendMessage?.();
+              onClose();
+            }}
+          />
+          <MenuItem
+            icon={<Phone className="h-4 w-4" />}
+            label="Sesli Ara"
+            onClick={() => {
+              onCall?.('audio');
+              onClose();
+            }}
+          />
+          <MenuItem
+            icon={<Video className="h-4 w-4" />}
+            label="Goruntulu Ara"
+            onClick={() => {
+              onCall?.('video');
+              onClose();
+            }}
+          />
         </>
       )}
 
@@ -140,12 +164,6 @@ export function UserContextMenu({
             onChange={setLocalMute}
           />
           <CheckboxItem
-            label="Ses Panelini Sustur"
-            icon={<MutedHeadphonesIcon />}
-            checked={localDeafen}
-            onChange={setLocalDeafen}
-          />
-          <CheckboxItem
             label="Görüntüyü devre dışı bırak"
             icon={<MonitorOff className="h-4 w-4" />}
             checked={localVideoOff}
@@ -155,26 +173,18 @@ export function UserContextMenu({
         </>
       )}
 
-      <MenuItem
-        icon={<ShieldCheck className="h-4 w-4" />}
-        label="Doğrulama Kodunu Görüntüle"
-        onClick={onClose}
-      />
-
       {!isSelf && (
         <>
           <Divider />
           <MenuItem
             icon={<UserPlus className="h-4 w-4" />}
-            label="Arkadaş Ekle"
-            onClick={onClose}
+            label="Arkadas Ekle"
+            onClick={() => {
+              onAddFriend?.();
+              onClose();
+            }}
           />
           <Divider />
-          <MenuItem
-            icon={<VolumeX className="h-4 w-4" />}
-            label="Yok Say"
-            onClick={onClose}
-          />
           <MenuItem
             label="Engelle"
             onClick={onClose}
@@ -192,13 +202,11 @@ function MenuItem({
   label,
   onClick,
   danger,
-  hasSubmenu,
 }: {
   icon?: React.ReactNode;
   label: string;
   onClick?: () => void;
   danger?: boolean;
-  hasSubmenu?: boolean;
 }) {
   return (
     <button
@@ -212,7 +220,6 @@ function MenuItem({
     >
       {icon && <span className="shrink-0">{icon}</span>}
       <span className="flex-1 truncate">{label}</span>
-      {hasSubmenu && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />}
     </button>
   );
 }
@@ -268,13 +275,3 @@ function MutedMicIcon() {
   );
 }
 
-function MutedHeadphonesIcon() {
-  return (
-    <span className="relative inline-flex h-4 w-4 items-center justify-center">
-      <Headphones className="h-4 w-4" />
-      <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <span className="block h-[1.5px] w-5 rotate-[-45deg] rounded bg-current" />
-      </span>
-    </span>
-  );
-}

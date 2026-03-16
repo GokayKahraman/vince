@@ -21,9 +21,12 @@ export default function AppLayout() {
   const logout = useLogout();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const serverList = (servers ?? []) as Server[];
+  const isHomeRoute = location.pathname.startsWith('/channels/@me');
   const activeServerName = serverId
     ? serverList.find((server) => server.id === serverId)?.name ?? ''
-    : '';
+    : isHomeRoute
+      ? 'Ana Sayfa'
+      : '';
 
   // Connect socket when user is logged in
   useEffect(() => {
@@ -51,10 +54,10 @@ export default function AppLayout() {
       location.pathname === '/' ||
       location.pathname === '/channels' ||
       location.pathname.startsWith('/channels/');
-    if (isChannelsRoute && list.length > 0 && !serverId) {
+    if (isChannelsRoute && list.length > 0 && !serverId && !isHomeRoute) {
       navigate(`/channels/${list[0].id}`, { replace: true });
     }
-  }, [servers, serverId, navigate, location.pathname]);
+  }, [servers, serverId, navigate, location.pathname, isHomeRoute]);
 
   // On mobile, close sidebar when navigating to a channel/server
   useEffect(() => {

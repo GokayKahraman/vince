@@ -7,9 +7,12 @@ import {
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
 import { Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import type { Socket } from 'socket.io';
 import { ChannelType } from '../../generated/prisma/enums';
+import { DmsService } from '../dms/dms.service';
+import { FriendsService } from '../friends/friends.service';
 import { PresenceService } from '../presence/presence.service';
 import { ChannelsService } from '../servers/channels.service';
 import { MessagesService } from '../messages/messages.service';
@@ -18,6 +21,9 @@ import { PrismaService } from '../prisma.service';
 const CHANNEL_ROOM = (channelId: string) => `channel:${channelId}`;
 const USER_ROOM = (userId: string) => `user:${userId}`;
 const SERVER_ROOM = (serverId: string) => `server:${serverId}`;
+const DM_ROOM = (conversationId: string) => `dm:${conversationId}`;
+
+type CallMode = 'audio' | 'video';
 
 @WebSocketGateway({
   cors: { origin: true },
@@ -32,12 +38,26 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     string,
     Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean; isCameraOn: boolean }>
   >();
+  private readonly activeCalls = new Map<
+    string,
+    {
+      callId: string;
+      conversationId: string;
+      callerId: string;
+      calleeId: string;
+      mode: CallMode;
+      status: 'ringing' | 'active';
+      createdAt: number;
+    }
+  >();
 
   constructor(
     private readonly jwtService: JwtService,
     private readonly presenceService: PresenceService,
     private readonly channelsService: ChannelsService,
     private readonly messagesService: MessagesService,
+    private readonly dmsService: DmsService,
+    private readonly friendsService: FriendsService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -102,6 +122,15 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
             .catch(() => {});
         }
       }
+      for (const [callId, call] of this.activeCalls.entries()) {
+        if (call.callerId !== userId && call.calleeId !== userId) continue;
+        const otherUserId = call.callerId === userId ? call.calleeId : call.callerId;
+        this.server.to(USER_ROOM(otherUserId)).emit('call:ended', {
+          callId,
+          reason: 'peer_disconnected',
+        });
+        this.activeCalls.delete(callId);
+      }
     }
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
@@ -122,6 +151,42 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleChannelLeave(client: Socket, payload: { channelId: string }) {
     if (payload?.channelId) {
       await client.leave(CHANNEL_ROOM(payload.channelId));
+    }
+  }
+
+  @SubscribeMessage('dm:join')
+  async handleDmJoin(client: Socket, payload: { conversationId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.conversationId) return;
+    const allowed = await this.dmsService.isParticipant(payload.conversationId, userId);
+    if (!allowed) return;
+    await client.join(DM_ROOM(payload.conversationId));
+  }
+
+  @SubscribeMessage('dm:leave')
+  async handleDmLeave(client: Socket, payload: { conversationId: string }) {
+    if (!payload?.conversationId) return;
+    await client.leave(DM_ROOM(payload.conversationId));
+  }
+
+  @SubscribeMessage('dm:message:send')
+  async handleDmMessageSend(
+    client: Socket,
+    payload: { conversationId: string; content: string },
+  ) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.conversationId || !payload?.content?.trim()) return;
+    try {
+      const message = await this.dmsService.createMessage(
+        payload.conversationId,
+        userId,
+        payload.content.trim(),
+      );
+      this.server
+        .to(DM_ROOM(payload.conversationId))
+        .emit('dm:message:new', message);
+    } catch {
+      // ignore validation or permission errors
     }
   }
 
@@ -356,6 +421,141 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch {
       // ignore missing channel
     }
+  }
+
+  @SubscribeMessage('call:invite')
+  async handleCallInvite(
+    client: Socket,
+    payload: {
+      conversationId: string;
+      toUserId: string;
+      mode?: CallMode;
+    },
+  ) {
+    const callerId = (client.data as { userId?: string }).userId;
+    const mode = payload?.mode === 'video' ? 'video' : 'audio';
+    if (!callerId || !payload?.conversationId || !payload?.toUserId) return;
+    if (payload.toUserId === callerId) return;
+
+    try {
+      const participants = await this.dmsService.hasParticipants(
+        payload.conversationId,
+        [callerId, payload.toUserId],
+      );
+      if (!participants) return;
+      const areFriends = await this.friendsService.areFriends(callerId, payload.toUserId);
+      if (!areFriends) return;
+      const callId = randomUUID();
+      this.activeCalls.set(callId, {
+        callId,
+        conversationId: payload.conversationId,
+        callerId,
+        calleeId: payload.toUserId,
+        mode,
+        status: 'ringing',
+        createdAt: Date.now(),
+      });
+      this.server.to(USER_ROOM(payload.toUserId)).emit('call:incoming', {
+        callId,
+        conversationId: payload.conversationId,
+        fromUserId: callerId,
+        mode,
+      });
+      client.emit('call:ringing', {
+        callId,
+        conversationId: payload.conversationId,
+        toUserId: payload.toUserId,
+        mode,
+      });
+    } catch {
+      // ignore validation errors
+    }
+  }
+
+  @SubscribeMessage('call:accept')
+  async handleCallAccept(client: Socket, payload: { callId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call || call.calleeId !== userId) return;
+    call.status = 'active';
+    this.server.to(USER_ROOM(call.callerId)).emit('call:accepted', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      mode: call.mode,
+    });
+    client.emit('call:accepted', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      mode: call.mode,
+    });
+  }
+
+  @SubscribeMessage('call:reject')
+  async handleCallReject(client: Socket, payload: { callId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call || call.calleeId !== userId) return;
+    this.server.to(USER_ROOM(call.callerId)).emit('call:rejected', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+    });
+    client.emit('call:rejected', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+    });
+    this.activeCalls.delete(call.callId);
+  }
+
+  @SubscribeMessage('call:end')
+  async handleCallEnd(client: Socket, payload: { callId: string; reason?: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call) return;
+    if (call.callerId !== userId && call.calleeId !== userId) return;
+    const otherUserId = call.callerId === userId ? call.calleeId : call.callerId;
+    const reason = payload.reason ?? 'ended';
+    this.server.to(USER_ROOM(otherUserId)).emit('call:ended', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      reason,
+    });
+    client.emit('call:ended', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      reason,
+    });
+    this.activeCalls.delete(call.callId);
+  }
+
+  @SubscribeMessage('call:signal')
+  async handleCallSignal(
+    client: Socket,
+    payload: {
+      callId: string;
+      toUserId: string;
+      signal: { type: string; sdp?: unknown; candidate?: unknown };
+    },
+  ) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId || !payload?.toUserId || !payload?.signal) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call) return;
+    const participants = [call.callerId, call.calleeId];
+    if (!participants.includes(userId) || !participants.includes(payload.toUserId)) return;
+    this.server.to(USER_ROOM(payload.toUserId)).emit('call:signal', {
+      callId: payload.callId,
+      fromUserId: userId,
+      signal: payload.signal,
+    });
   }
 
   @SubscribeMessage('ping:request')
