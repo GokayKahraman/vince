@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Phone, Video } from 'lucide-react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { Phone, User, Video } from 'lucide-react';
 import { useDmConversations, useDmMessages, useSendDmMessage } from '@/api/queries';
 import { useDmSocket } from '@/api/use-dm-socket';
 import { useDirectCall } from '@/api/use-direct-call';
@@ -8,7 +8,6 @@ import { useMe } from '@/api/queries';
 import { useSocketStore } from '@/store/use-socket-store';
 
 export default function DmView() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { conversationId } = useParams<{ conversationId: string }>();
   const { data: me } = useMe();
@@ -55,7 +54,7 @@ export default function DmView() {
   const messages = useMemo(() => {
     if (!data?.pages?.length) return [];
     return [...data.pages].reverse().flatMap((p) => [...p.items].reverse());
-  }, [data?.pages]);
+  }, [data]);
 
   useEffect(() => {
     const autoCall = searchParams.get('call');
@@ -79,7 +78,13 @@ export default function DmView() {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-lg font-semibold">@</span>
+          {peer?.avatarUrl ? (
+            <img src={peer.avatarUrl} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+          ) : (
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted">
+              <User className="h-4 w-4 text-muted-foreground" />
+            </div>
+          )}
           <span className="truncate font-semibold">{peer?.username ?? 'DM'}</span>
         </div>
         <div className="flex items-center gap-2">
@@ -98,13 +103,6 @@ export default function DmView() {
             title="Goruntulu ara"
           >
             <Video className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/channels/@me/friends')}
-            className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            Arkadaslar
           </button>
         </div>
       </header>
@@ -166,18 +164,35 @@ export default function DmView() {
             return (
               <div
                 key={message.id}
-                className={`max-w-[80%] rounded-lg px-3 py-2 text-sm ${
-                  mine
-                    ? 'ml-auto bg-primary text-primary-foreground'
-                    : 'bg-muted text-foreground'
-                }`}
+                className={`flex max-w-full items-end gap-2 text-sm ${mine ? 'justify-end' : ''}`}
               >
-                {!mine && (
-                  <p className="mb-0.5 text-xs font-semibold text-muted-foreground">
-                    {message.author?.username ?? 'Kullanici'}
-                  </p>
-                )}
-                <p>{message.content}</p>
+                {!mine &&
+                  (message.author?.avatarUrl ? (
+                    <img src={message.author.avatarUrl} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted">
+                      <User className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                  ))}
+                <div
+                  className={`rounded-lg px-3 py-2 ${
+                    mine ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'
+                  }`}
+                >
+                  {!mine && (
+                    <p className="mb-0.5 text-xs font-semibold text-muted-foreground">
+                      {message.author?.username ?? 'Kullanici'}
+                    </p>
+                  )}
+                  <p>{message.content}</p>
+                </div>
+                 {mine && (message.author?.avatarUrl ? (
+                    <img src={message.author.avatarUrl} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted">
+                      <User className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                  ))}
               </div>
             );
           })

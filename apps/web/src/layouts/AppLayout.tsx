@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Menu } from 'lucide-react';
+import { LogOut, Menu, Settings, UserPlus } from 'lucide-react';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useServers, useMe, useLogout } from '@/api/queries';
@@ -11,6 +11,7 @@ import { ServerSidebar } from '@/components/ServerSidebar';
 import { ChannelList } from '@/components/ChannelList';
 import { MainArea } from '@/components/MainArea';
 import { SettingsModal } from '@/components/SettingsModal';
+import { AddFriendModal } from '@/components/AddFriendModal';
 
 export default function AppLayout() {
   const { serverId, channelId } = useParams<{ serverId?: string; channelId?: string }>();
@@ -21,6 +22,7 @@ export default function AppLayout() {
   const { data: me } = useMe();
   const logout = useLogout();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [addFriendOpen, setAddFriendOpen] = useState(false);
   const serverList = (servers ?? []) as Server[];
   const isHomeRoute = location.pathname.startsWith('/channels/@me');
   const activeServerName = serverId
@@ -100,13 +102,24 @@ export default function AppLayout() {
               <Menu className="h-5 w-5" />
             </button>
             <span className="text-sm text-muted-foreground md:block">{activeServerName}</span>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAddFriendOpen(true)}
+                className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Arkadas Ekle"
+                aria-label="Arkadas Ekle"
+              >
+                <UserPlus className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="text-sm text-muted-foreground hover:text-foreground"
+                className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Ayarlar"
+                aria-label="Ayarlar"
               >
-                Ayarlar
+                <Settings className="h-4 w-4" />
               </button>
               <button
                 type="button"
@@ -115,9 +128,11 @@ export default function AppLayout() {
                   logout();
                   navigate('/login', { replace: true });
                 }}
-                className="text-sm text-muted-foreground hover:text-foreground"
+                className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Cikis"
+                aria-label="Cikis"
               >
-                Çıkış
+                <LogOut className="h-4 w-4" />
               </button>
             </div>
           </header>
@@ -125,6 +140,7 @@ export default function AppLayout() {
         </div>
       </div>
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <AddFriendModal open={addFriendOpen} onClose={() => setAddFriendOpen(false)} />
     </div>
   );
 }

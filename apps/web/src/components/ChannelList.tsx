@@ -103,7 +103,18 @@ export function ChannelList() {
                     : 'text-sidebar-foreground hover:bg-sidebar-accent/50'
                 }`}
               >
-                <span className="truncate">@{conversation.peer?.username ?? 'DM'}</span>
+                {conversation.peer?.avatarUrl ? (
+                  <img
+                    src={conversation.peer.avatarUrl}
+                    alt=""
+                    className="h-6 w-6 shrink-0 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
+                    <User className="h-3.5 w-3.5 text-muted-foreground" />
+                  </div>
+                )}
+                <span className="truncate">{conversation.peer?.username ?? 'DM'}</span>
                 {(dmUnreadByConversation[conversation.id] ?? 0) > 0 && (
                   <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                     {dmUnreadByConversation[conversation.id]}

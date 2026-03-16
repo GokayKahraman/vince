@@ -43,15 +43,6 @@ export function ServerSidebar() {
       >
         <House className="h-5 w-5" />
       </button>
-      <button
-        type="button"
-        onClick={() => setCreateModalOpen(true)}
-        className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition hover:rounded-2xl hover:bg-primary hover:text-primary-foreground"
-        title="Sunucu ekle"
-      >
-        <Plus className="h-6 w-6" />
-      </button>
-      <CreateServerModal open={createModalOpen} onClose={() => setCreateModalOpen(false)} />
       {list.map((s) => (
         <button
           key={s.id}
@@ -76,6 +67,15 @@ export function ServerSidebar() {
           )}
         </button>
       ))}
+       <button
+        type="button"
+        onClick={() => setCreateModalOpen(true)}
+        className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition hover:rounded-2xl hover:bg-primary hover:text-primary-foreground"
+        title="Sunucu ekle"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
+      <CreateServerModal open={createModalOpen} onClose={() => setCreateModalOpen(false)} />
     </div>
   );
 }

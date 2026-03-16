@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   useAcceptFriendRequest,
@@ -6,24 +6,16 @@ import {
   useFriends,
   useOpenDmConversation,
   useRejectFriendRequest,
-  useSendFriendRequest,
-  useUserSearch,
 } from '@/api/queries';
 
 export default function FriendsView() {
   const navigate = useNavigate();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
-
   const { data: friends = [] } = useFriends();
   const { data: requests } = useFriendRequests();
-  const { data: users = [] } = useUserSearch(searchTerm, searchTerm.trim().length > 1);
-  const sendRequest = useSendFriendRequest();
   const acceptRequest = useAcceptFriendRequest();
   const rejectRequest = useRejectFriendRequest();
   const openDm = useOpenDmConversation();
-
-  const friendIds = useMemo(() => new Set(friends.map((f) => f.id)), [friends]);
+  const incomingRequests = requests?.incoming ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -34,77 +26,24 @@ export default function FriendsView() {
         </p>
       </div>
 
-      <div className="border-b border-border px-5 py-4">
-        <label className="mb-2 block text-sm font-medium">Arkadas ekle</label>
-        <input
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Kullanici adi veya e-posta ara..."
-          className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-        />
-        {feedback && (
-          <p className="mt-2 text-xs text-muted-foreground">{feedback}</p>
-        )}
-        {searchTerm.trim().length > 1 && (
-          <div className="mt-3 space-y-2">
-            {users.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Sonuc bulunamadi.</p>
-            ) : (
-              users.map((user) => (
-                <div
-                  key={user.id}
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <div className="h-8 w-8 overflow-hidden rounded-full bg-muted">
-                      {user.avatarUrl ? (
-                        <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
-                      ) : null}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{user.username}</p>
-                      <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={sendRequest.isPending || friendIds.has(user.id)}
-                    onClick={() => {
-                      sendRequest.mutate(user.id, {
-                        onSuccess: (res) => {
-                          if (res.accepted) {
-                            setFeedback('Karsilikli istek bulundu, otomatik arkadas oldunuz.');
-                          } else if (res.alreadyPending) {
-                            setFeedback('Bu kisiye zaten istek gonderdin.');
-                          } else {
-                            setFeedback('Arkadaslik istegi gonderildi.');
-                          }
-                        },
-                        onError: (err) => setFeedback(err.message),
-                      });
-                    }}
-                    className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                  >
-                    {friendIds.has(user.id) ? 'Ekli' : 'Ekle'}
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 md:grid-cols-2">
-        <section className="space-y-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Gelen Istekler
-          </h2>
-          {(requests?.incoming ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground">Bekleyen istek yok.</p>
-          ) : (
-            requests?.incoming.map((request) => (
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+        {incomingRequests.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+              Gelen Istekler
+            </h2>
+            {incomingRequests.map((request) => (
               <div key={request.id} className="rounded-md border border-border p-3">
-                <p className="text-sm font-medium">{request.user.username}</p>
+                <div className="flex items-center gap-2">
+                  {request.user.avatarUrl ? (
+                    <img src={request.user.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted">
+                      <User className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                  )}
+                  <p className="text-sm font-medium">{request.user.username}</p>
+                </div>
                 <div className="mt-2 flex gap-2">
                   <button
                     type="button"
@@ -122,9 +61,9 @@ export default function FriendsView() {
                   </button>
                 </div>
               </div>
-            ))
-          )}
-        </section>
+            ))}
+          </section>
+        )}
 
         <section className="space-y-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
@@ -138,11 +77,20 @@ export default function FriendsView() {
                 key={friend.id}
                 className="flex items-center justify-between rounded-md border border-border p-3"
               >
-                <div>
-                  <p className="text-sm font-medium">{friend.username}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {friend.online ? 'Cevrimici' : 'Cevrimdisi'}
-                  </p>
+                <div className="flex min-w-0 items-center gap-2">
+                  {friend.avatarUrl ? (
+                    <img src={friend.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted">
+                      <User className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{friend.username}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {friend.online ? 'Cevrimici' : 'Cevrimdisi'}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
