@@ -8,9 +8,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '../generated/prisma/client';
 
-const DEFAULT_DATABASE_URL =
-  'postgresql://postgres:postgres@localhost:5432/vince';
-
 @Injectable()
 export class PrismaService
   extends PrismaClient
@@ -19,7 +16,14 @@ export class PrismaService
   private readonly logger = new Logger(PrismaService.name);
 
   constructor(config: ConfigService) {
-    const url = config.get<string>('DATABASE_URL') ?? DEFAULT_DATABASE_URL;
+    const url = config.get<string>('DATABASE_URL');
+
+    if (!url) {
+      throw new Error(
+        'DATABASE_URL is not set. Please configure it in your environment.',
+      );
+    }
+
     super({ adapter: new PrismaPg({ connectionString: url }) });
   }
 
@@ -28,7 +32,7 @@ export class PrismaService
       await this.$connect();
     } catch {
       this.logger.warn(
-        'Database connection failed. Set DATABASE_URL in .env and ensure PostgreSQL is running. API will start but DB operations will fail.',
+        'Database connection failed. Check DATABASE_URL and ensure PostgreSQL is running. API will start but DB operations will fail.',
       );
     }
   }
