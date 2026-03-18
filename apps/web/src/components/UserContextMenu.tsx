@@ -15,6 +15,7 @@ export interface ContextMenuUser {
   userId: string;
   username: string;
   avatarUrl?: string | null;
+  online?: boolean;
   isMuted?: boolean;
   isDeafened?: boolean;
 }
@@ -23,28 +24,40 @@ interface UserContextMenuProps {
   user: ContextMenuUser;
   position: { x: number; y: number };
   isSelf: boolean;
+  canCall?: boolean;
+  showAddFriend?: boolean;
+  isLocallyMuted?: boolean;
+  isRemoteVideoHidden?: boolean;
   onClose: () => void;
   onVolumeChange?: (userId: string, volume: number) => void;
   onSendMessage?: () => void;
   onCall?: (mode: 'audio' | 'video') => void;
   onAddFriend?: () => void;
+  onOpenProfile?: () => void;
+  onToggleLocalMute?: (next: boolean) => void;
+  onToggleRemoteVideoHidden?: (next: boolean) => void;
 }
 
 export function UserContextMenu({
   user,
   position,
   isSelf,
+  canCall = true,
+  showAddFriend = true,
+  isLocallyMuted = false,
+  isRemoteVideoHidden = false,
   onClose,
   onVolumeChange,
   onSendMessage,
   onCall,
   onAddFriend,
+  onOpenProfile,
+  onToggleLocalMute,
+  onToggleRemoteVideoHidden,
 }: UserContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const storedVolume = useUserVolumeStore((s) => s.volumes[user.userId] ?? 1);
-  const [userVolume, setUserVolume] = useState(Math.round(storedVolume * 100));
-  const [localMute, setLocalMute] = useState(false);
-  const [localVideoOff, setLocalVideoOff] = useState(false);
+  const userVolume = Math.round(storedVolume * 100);
   const [menuPos, setMenuPos] = useState(position);
 
   useEffect(() => {
@@ -86,7 +99,6 @@ export function UserContextMenu({
   }, [onClose]);
 
   const handleVolumeChange = (val: number) => {
-    setUserVolume(val);
     onVolumeChange?.(user.userId, val / 100);
   };
 
@@ -97,7 +109,14 @@ export function UserContextMenu({
       style={{ top: `${menuPos.y}px`, left: `${menuPos.x}px` }}
     >
       {/* Profil */}
-      <MenuItem icon={<UserRound className="h-4 w-4" />} label="Profil" onClick={onClose} />
+      <MenuItem
+        icon={<UserRound className="h-4 w-4" />}
+        label="Profil"
+        onClick={() => {
+          onOpenProfile?.();
+          onClose();
+        }}
+      />
 
       {!isSelf && (
         <>
@@ -109,22 +128,26 @@ export function UserContextMenu({
               onClose();
             }}
           />
-          <MenuItem
-            icon={<Phone className="h-4 w-4" />}
-            label="Sesli Ara"
-            onClick={() => {
-              onCall?.('audio');
-              onClose();
-            }}
-          />
-          <MenuItem
-            icon={<Video className="h-4 w-4" />}
-            label="Goruntulu Ara"
-            onClick={() => {
-              onCall?.('video');
-              onClose();
-            }}
-          />
+          {canCall && (
+            <>
+              <MenuItem
+                icon={<Phone className="h-4 w-4" />}
+                label="Sesli Ara"
+                onClick={() => {
+                  onCall?.('audio');
+                  onClose();
+                }}
+              />
+              <MenuItem
+                icon={<Video className="h-4 w-4" />}
+                label="Goruntulu Ara"
+                onClick={() => {
+                  onCall?.('video');
+                  onClose();
+                }}
+              />
+            </>
+          )}
         </>
       )}
 
@@ -161,14 +184,14 @@ export function UserContextMenu({
           <CheckboxItem
             label="Sustur"
             icon={<MutedMicIcon />}
-            checked={localMute}
-            onChange={setLocalMute}
+            checked={isLocallyMuted}
+            onChange={(next) => onToggleLocalMute?.(next)}
           />
           <CheckboxItem
             label="Görüntüyü devre dışı bırak"
             icon={<MonitorOff className="h-4 w-4" />}
-            checked={localVideoOff}
-            onChange={setLocalVideoOff}
+            checked={isRemoteVideoHidden}
+            onChange={(next) => onToggleRemoteVideoHidden?.(next)}
           />
           <Divider />
         </>
@@ -176,16 +199,20 @@ export function UserContextMenu({
 
       {!isSelf && (
         <>
-          <Divider />
-          <MenuItem
-            icon={<UserPlus className="h-4 w-4" />}
-            label="Arkadas Ekle"
-            onClick={() => {
-              onAddFriend?.();
-              onClose();
-            }}
-          />
-          <Divider />
+          {showAddFriend && (
+            <>
+              <Divider />
+              <MenuItem
+                icon={<UserPlus className="h-4 w-4" />}
+                label="Arkadas Ekle"
+                onClick={() => {
+                  onAddFriend?.();
+                  onClose();
+                }}
+              />
+              <Divider />
+            </>
+          )}
           <MenuItem
             label="Engelle"
             onClick={onClose}

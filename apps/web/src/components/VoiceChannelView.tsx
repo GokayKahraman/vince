@@ -5,6 +5,7 @@ import { useSocketStore, type VoiceChannelMember } from '@/store/use-socket-stor
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
 import { useCameraStreamStore } from '@/store/use-camera-stream-store';
+import { useUserVolumeStore } from '@/store/use-user-volume-store';
 import { useMe } from '@/api/queries';
 
 const TILE_COLORS = [
@@ -61,6 +62,7 @@ export function VoiceChannelView({ channelId, channelName }: VoiceChannelViewPro
 
   const remoteCameraStreams = useCameraStreamStore((s) => s.remoteStreams);
   const localCameraStream = useCameraStreamStore((s) => s.localStream);
+  const hiddenVideos = useUserVolumeStore((s) => s.hiddenVideos);
 
   const [fullscreenKey, setFullscreenKey] = useState<string | null>(null);
   /** Wide mode: null = normal grid; screen key or userId = spotlight on top */
@@ -72,6 +74,7 @@ export function VoiceChannelView({ channelId, channelName }: VoiceChannelViewPro
 
   const getCameraStream = (userId: string): MediaStream | null => {
     if (userId === myUserId && isCameraOnLocal) return localCameraStream;
+    if (userId !== myUserId && (hiddenVideos[userId] ?? false)) return null;
     return remoteCameraStreams.find((s) => s.userId === userId)?.stream ?? null;
   };
 

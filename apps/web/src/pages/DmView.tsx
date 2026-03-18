@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Phone, User, Video } from 'lucide-react';
-import { useDmConversations, useDmMessages, useSendDmMessage } from '@/api/queries';
+import { useDmConversations, useDmMessages, useFriends, useSendDmMessage } from '@/api/queries';
 import { useDmSocket } from '@/api/use-dm-socket';
 import { useDirectCall } from '@/api/use-direct-call';
 import { useMe } from '@/api/queries';
 import { useSocketStore } from '@/store/use-socket-store';
+import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
 export default function DmView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { conversationId } = useParams<{ conversationId: string }>();
   const { data: me } = useMe();
   const { data: conversations = [] } = useDmConversations();
+  const { data: friends = [] } = useFriends();
   const conversation = conversations.find((item) => item.id === conversationId);
   const peer = conversation?.peer ?? null;
+  const canCallPeer = Boolean(peer?.id && friends.some((friend) => friend.id === peer.id));
+  const isPeerVideoHidden = useUserVolumeStore((s) =>
+    peer?.id ? (s.hiddenVideos[peer.id] ?? false) : false,
+  );
   const [input, setInput] = useState('');
 
   const { data, isLoading } = useDmMessages(conversationId);
@@ -59,12 +65,12 @@ export default function DmView() {
   useEffect(() => {
     const autoCall = searchParams.get('call');
     if (!autoCall || !conversationId || !peer?.id) return;
-    if (autoCall === 'audio' || autoCall === 'video') {
+    if ((autoCall === 'audio' || autoCall === 'video') && canCallPeer) {
       startCall(autoCall);
     }
     searchParams.delete('call');
     setSearchParams(searchParams, { replace: true });
-  }, [conversationId, peer?.id, searchParams, setSearchParams, startCall]);
+  }, [canCallPeer, conversationId, peer?.id, searchParams, setSearchParams, startCall]);
 
   if (!conversationId || !conversation) {
     return (
@@ -87,24 +93,26 @@ export default function DmView() {
           )}
           <span className="truncate font-semibold">{peer?.username ?? 'DM'}</span>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => startCall('audio')}
-            className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="Sesli ara"
-          >
-            <Phone className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => startCall('video')}
-            className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="Goruntulu ara"
-          >
-            <Video className="h-4 w-4" />
-          </button>
-        </div>
+        {canCallPeer && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => startCall('audio')}
+              className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Sesli ara"
+            >
+              <Phone className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => startCall('video')}
+              className="rounded p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Goruntulu ara"
+            >
+              <Video className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </header>
 
       {(incomingCall || ringingCallId || activeCall || statusText) && (
@@ -147,7 +155,13 @@ export default function DmView() {
           {activeCall && (
             <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
               <video ref={localVideoRef} autoPlay playsInline muted className="h-40 w-full rounded-md bg-black object-contain" />
-              <video ref={remoteVideoRef} autoPlay playsInline className="h-40 w-full rounded-md bg-black object-contain" />
+              {isPeerVideoHidden ? (
+                <div className="flex h-40 w-full items-center justify-center rounded-md bg-black text-xs text-muted-foreground">
+                  Bu kullanicinin goruntusu gizlendi
+                </div>
+              ) : (
+                <video ref={remoteVideoRef} autoPlay playsInline className="h-40 w-full rounded-md bg-black object-contain" />
+              )}
             </div>
           )}
         </div>

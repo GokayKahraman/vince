@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useChannels, useDmConversations, useMe, useOpenDmConversation, useSendFriendRequest } from '@/api/queries';
+import { useChannels, useDmConversations, useFriends, useMe, useOpenDmConversation, useSendFriendRequest } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
@@ -12,6 +12,7 @@ import { InviteModal } from './InviteModal';
 import { VoiceControls } from './VoiceControls';
 import { StreamPreviewTooltip } from './StreamPreviewTooltip';
 import { UserContextMenu, type ContextMenuUser } from './UserContextMenu';
+import { UserProfileModal } from './UserProfileModal';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
 import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
@@ -33,12 +34,19 @@ export function ChannelList() {
     user: ContextMenuUser;
     position: { x: number; y: number };
   } | null>(null);
+  const [profileUser, setProfileUser] = useState<ContextMenuUser | null>(null);
   const setUserVolume = useUserVolumeStore((s) => s.setUserVolume);
+  const localVolumes = useUserVolumeStore((s) => s.volumes);
+  const hiddenVideos = useUserVolumeStore((s) => s.hiddenVideos);
+  const setLocalMute = useUserVolumeStore((s) => s.setLocalMute);
+  const setRemoteVideoHidden = useUserVolumeStore((s) => s.setRemoteVideoHidden);
   const sendFriendRequest = useSendFriendRequest();
   const openDmConversation = useOpenDmConversation();
   const { data: dmConversations = [] } = useDmConversations();
+  const { data: friends = [] } = useFriends();
   const { data: me } = useMe();
   const myUserId = me?.user?.id;
+  const friendIds = useMemo(() => new Set(friends.map((friend) => friend.id)), [friends]);
   const selectedServerId = useAppStore((s) => s.selectedServerId);
   const selectedChannelId = useAppStore((s) => s.selectedChannelId);
   const setSelectedChannel = useAppStore((s) => s.setSelectedChannel);
@@ -200,6 +208,7 @@ export function ChannelList() {
                       userId: m.userId,
                       username: m.username,
                       avatarUrl: m.avatarUrl,
+                      online: true,
                       isMuted: m.isMuted,
                       isDeafened: m.isDeafened,
                     },
@@ -347,8 +356,17 @@ export function ChannelList() {
           user={contextMenu.user}
           position={contextMenu.position}
           isSelf={contextMenu.user.userId === myUserId}
+          canCall={friendIds.has(contextMenu.user.userId)}
+          showAddFriend={!friendIds.has(contextMenu.user.userId)}
+          isLocallyMuted={(localVolumes[contextMenu.user.userId] ?? 1) === 0}
+          isRemoteVideoHidden={hiddenVideos[contextMenu.user.userId] ?? false}
           onClose={() => setContextMenu(null)}
           onVolumeChange={setUserVolume}
+          onOpenProfile={() => setProfileUser(contextMenu.user)}
+          onToggleLocalMute={(next) => setLocalMute(contextMenu.user.userId, next)}
+          onToggleRemoteVideoHidden={(next) =>
+            setRemoteVideoHidden(contextMenu.user.userId, next)
+          }
           onSendMessage={() => {
             openDmConversation.mutate(contextMenu.user.userId, {
               onSuccess: (conversation) => {
@@ -372,6 +390,38 @@ export function ChannelList() {
           }}
         />
       )}
+      <UserProfileModal
+        open={Boolean(profileUser)}
+        user={profileUser}
+        showActions={Boolean(profileUser && profileUser.userId !== myUserId)}
+        canCall={profileUser ? friendIds.has(profileUser.userId) : false}
+        showAddFriend={profileUser ? !friendIds.has(profileUser.userId) : false}
+        onClose={() => setProfileUser(null)}
+        onSendMessage={() => {
+          if (!profileUser) return;
+          openDmConversation.mutate(profileUser.userId, {
+            onSuccess: (conversation) => {
+              setProfileUser(null);
+              navigate(`/channels/@me/dm/${conversation.id}`);
+            },
+          });
+        }}
+        onCall={(mode) => {
+          if (!profileUser || !friendIds.has(profileUser.userId)) return;
+          openDmConversation.mutate(profileUser.userId, {
+            onSuccess: (conversation) => {
+              setProfileUser(null);
+              navigate(`/channels/@me/dm/${conversation.id}?call=${mode}`);
+            },
+          });
+        }}
+        onAddFriend={() => {
+          if (!profileUser) return;
+          sendFriendRequest.mutate(profileUser.userId, {
+            onSuccess: () => setProfileUser(null),
+          });
+        }}
+      />
       {hoveredStreamer &&
         createPortal(
           <StreamPreviewTooltip
