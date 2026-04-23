@@ -65,3 +65,62 @@ export interface MessagesResponse {
   nextCursor?: string;
   hasMore: boolean;
 }
+
+export interface FriendUser {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+  email?: string;
+  online?: boolean;
+}
+
+export interface Friend {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+  online: boolean;
+  friendshipId: string;
+  friendsSince: string;
+}
+
+export interface FriendRequestItem {
+  id: string;
+  createdAt: string;
+  user: FriendUser;
+}
+
+export interface FriendRequestsResponse {
+  incoming: FriendRequestItem[];
+  outgoing: FriendRequestItem[];
+}
+
+export interface DmMessage {
+  id: string;
+  conversationId: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  author?: {
+    id: string;
+    username: string;
+    avatarUrl: string | null;
+  };
+}
+
+export interface DmMessagesResponse {
+  items: DmMessage[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
+export interface DmConversation {
+  id: string;
+  lastMessageAt: string;
+  peer: {
+    id: string;
+    username: string;
+    avatarUrl: string | null;
+  } | null;
+  lastMessage?: DmMessage | null;
+}

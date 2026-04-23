@@ -8,6 +8,9 @@ import ChannelsLayout from '@/layouts/ChannelsLayout';
 import Login from '@/pages/Login';
 import Register from '@/pages/Register';
 import ChannelView from '@/pages/ChannelView';
+import DmView from '@/pages/DmView';
+import FriendsView from '@/pages/FriendsView';
+import HomeView from '@/pages/HomeView';
 import InvitePage from '@/pages/InvitePage';
 import SelectServerPlaceholder from '@/pages/SelectServerPlaceholder';
 import SelectChannelPlaceholder from '@/pages/SelectChannelPlaceholder';
@@ -40,6 +43,11 @@ function App() {
             <Route index element={<Navigate to="/channels" replace />} />
             <Route path="channels" element={<MainArea />}>
               <Route index element={<SelectServerPlaceholder />} />
+              <Route path="@me" element={<MainArea />}>
+                <Route index element={<HomeView />} />
+                <Route path="friends" element={<FriendsView />} />
+                <Route path="dm/:conversationId" element={<DmView />} />
+              </Route>
               <Route path=":serverId" element={<ChannelsLayout />}>
                 <Route index element={<SelectChannelPlaceholder />} />
                 <Route path=":channelId" element={<ChannelView />} />

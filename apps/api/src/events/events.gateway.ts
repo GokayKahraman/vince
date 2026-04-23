@@ -7,9 +7,12 @@ import {
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
 import { Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import type { Socket } from 'socket.io';
 import { ChannelType } from '../../generated/prisma/enums';
+import { DmsService } from '../dms/dms.service';
+import { FriendsService } from '../friends/friends.service';
 import { PresenceService } from '../presence/presence.service';
 import { ChannelsService } from '../servers/channels.service';
 import { MessagesService } from '../messages/messages.service';
@@ -18,6 +21,9 @@ import { PrismaService } from '../prisma.service';
 const CHANNEL_ROOM = (channelId: string) => `channel:${channelId}`;
 const USER_ROOM = (userId: string) => `user:${userId}`;
 const SERVER_ROOM = (serverId: string) => `server:${serverId}`;
+const DM_ROOM = (conversationId: string) => `dm:${conversationId}`;
+
+type CallMode = 'audio' | 'video';
 
 @WebSocketGateway({
   cors: { origin: true },
@@ -30,7 +36,28 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(EventsGateway.name);
   private readonly voiceChannelMembers = new Map<
     string,
-    Map<string, { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean; isCameraOn: boolean }>
+    Map<
+      string,
+      {
+        isMuted: boolean;
+        isDeafened: boolean;
+        isSpeaking: boolean;
+        isScreenSharing: boolean;
+        isCameraOn: boolean;
+      }
+    >
+  >();
+  private readonly activeCalls = new Map<
+    string,
+    {
+      callId: string;
+      conversationId: string;
+      callerId: string;
+      calleeId: string;
+      mode: CallMode;
+      status: 'ringing' | 'active';
+      createdAt: number;
+    }
   >();
 
   constructor(
@@ -38,17 +65,24 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly presenceService: PresenceService,
     private readonly channelsService: ChannelsService,
     private readonly messagesService: MessagesService,
+    private readonly dmsService: DmsService,
+    private readonly friendsService: FriendsService,
     private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(client: Socket) {
     try {
-      const token =
-        client.handshake.auth?.token ??
-        (client.handshake.headers.authorization as string)?.replace(
-          /^Bearer\s+/i,
-          '',
-        );
+      const handshake = client.handshake as {
+        auth?: { token?: string };
+        headers: { authorization?: string | string[] };
+      };
+      const tokenFromAuth = handshake.auth?.token;
+      const authHeader = handshake.headers.authorization;
+      const tokenFromHeader =
+        typeof authHeader === 'string'
+          ? authHeader.replace(/^Bearer\s+/i, '')
+          : undefined;
+      const token = tokenFromAuth ?? tokenFromHeader;
       if (!token) {
         client.disconnect();
         return;
@@ -75,7 +109,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       let stillConnected = false;
       if (otherSockets) {
         for (const [, s] of otherSockets) {
-          if (s.id !== client.id && (s.data as { userId?: string }).userId === userId) {
+          if (
+            s.id !== client.id &&
+            (s.data as { userId?: string }).userId === userId
+          ) {
             stillConnected = true;
             break;
           }
@@ -102,6 +139,16 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
             .catch(() => {});
         }
       }
+      for (const [callId, call] of this.activeCalls.entries()) {
+        if (call.callerId !== userId && call.calleeId !== userId) continue;
+        const otherUserId =
+          call.callerId === userId ? call.calleeId : call.callerId;
+        this.server.to(USER_ROOM(otherUserId)).emit('call:ended', {
+          callId,
+          reason: 'peer_disconnected',
+        });
+        this.activeCalls.delete(callId);
+      }
     }
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
@@ -122,6 +169,43 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleChannelLeave(client: Socket, payload: { channelId: string }) {
     if (payload?.channelId) {
       await client.leave(CHANNEL_ROOM(payload.channelId));
+    }
+  }
+
+  @SubscribeMessage('dm:join')
+  async handleDmJoin(client: Socket, payload: { conversationId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.conversationId) return;
+    const allowed = await this.dmsService.isParticipant(
+      payload.conversationId,
+      userId,
+    );
+    if (!allowed) return;
+    await client.join(DM_ROOM(payload.conversationId));
+  }
+
+  @SubscribeMessage('dm:leave')
+  async handleDmLeave(client: Socket, payload: { conversationId: string }) {
+    if (!payload?.conversationId) return;
+    await client.leave(DM_ROOM(payload.conversationId));
+  }
+
+  @SubscribeMessage('dm:message:send')
+  async handleDmMessageSend(
+    client: Socket,
+    payload: { conversationId: string; content: string },
+  ) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.conversationId || !payload?.content?.trim())
+      return;
+    try {
+      await this.dmsService.createMessage(
+        payload.conversationId,
+        userId,
+        payload.content.trim(),
+      );
+    } catch {
+      // ignore validation or permission errors
     }
   }
 
@@ -147,10 +231,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('typing:start')
-  handleTypingStart(
-    client: Socket,
-    payload: { channelId: string },
-  ) {
+  handleTypingStart(client: Socket, payload: { channelId: string }) {
     const userId = (client.data as { userId?: string }).userId;
     if (!userId || !payload?.channelId) return;
     client
@@ -159,10 +240,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('typing:stop')
-  handleTypingStop(
-    client: Socket,
-    payload: { channelId: string },
-  ) {
+  handleTypingStop(client: Socket, payload: { channelId: string }) {
     const userId = (client.data as { userId?: string }).userId;
     if (!userId || !payload?.channelId) return;
     client
@@ -238,26 +316,22 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         isScreenSharing: false,
         isCameraOn: false,
       });
-      const memberList = await this.getVoiceMembersWithProfile(
-        members,
-      );
+      const memberList = await this.getVoiceMembersWithProfile(members);
       client.emit('voice:members', {
         channelId: payload.channelId,
         members: memberList,
       });
-      client
-        .to(CHANNEL_ROOM(payload.channelId))
-        .emit('voice:joined', {
-          channelId: payload.channelId,
-          userId,
-          username,
-          avatarUrl,
-          isMuted: false,
-          isDeafened: false,
-          isSpeaking: false,
-          isScreenSharing: false,
-          isCameraOn: false,
-        });
+      client.to(CHANNEL_ROOM(payload.channelId)).emit('voice:joined', {
+        channelId: payload.channelId,
+        userId,
+        username,
+        avatarUrl,
+        isMuted: false,
+        isDeafened: false,
+        isSpeaking: false,
+        isScreenSharing: false,
+        isCameraOn: false,
+      });
       this.server.to(SERVER_ROOM(serverId)).emit('voice:joined', {
         channelId: payload.channelId,
         userId,
@@ -281,7 +355,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const members = this.voiceChannelMembers.get(payload.channelId);
     if (members) {
       members.delete(userId);
-      if (members.size === 0) this.voiceChannelMembers.delete(payload.channelId);
+      if (members.size === 0)
+        this.voiceChannelMembers.delete(payload.channelId);
       this.server
         .to(CHANNEL_ROOM(payload.channelId))
         .emit('voice:left', { channelId: payload.channelId, userId });
@@ -349,13 +424,161 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isCameraOn: state.isCameraOn,
     };
 
-    this.server.to(CHANNEL_ROOM(payload.channelId)).emit('voice:status', statusPayload);
+    this.server
+      .to(CHANNEL_ROOM(payload.channelId))
+      .emit('voice:status', statusPayload);
     try {
-      const serverId = await this.channelsService.getServerIdByChannelId(payload.channelId);
+      const serverId = await this.channelsService.getServerIdByChannelId(
+        payload.channelId,
+      );
       this.server.to(SERVER_ROOM(serverId)).emit('voice:status', statusPayload);
     } catch {
       // ignore missing channel
     }
+  }
+
+  @SubscribeMessage('call:invite')
+  async handleCallInvite(
+    client: Socket,
+    payload: {
+      conversationId: string;
+      toUserId: string;
+      mode?: CallMode;
+    },
+  ) {
+    const callerId = (client.data as { userId?: string }).userId;
+    const mode = payload?.mode === 'video' ? 'video' : 'audio';
+    if (!callerId || !payload?.conversationId || !payload?.toUserId) return;
+    if (payload.toUserId === callerId) return;
+
+    try {
+      const participants = await this.dmsService.hasParticipants(
+        payload.conversationId,
+        [callerId, payload.toUserId],
+      );
+      if (!participants) return;
+      const areFriends = await this.friendsService.areFriends(
+        callerId,
+        payload.toUserId,
+      );
+      if (!areFriends) return;
+      const callId = randomUUID();
+      this.activeCalls.set(callId, {
+        callId,
+        conversationId: payload.conversationId,
+        callerId,
+        calleeId: payload.toUserId,
+        mode,
+        status: 'ringing',
+        createdAt: Date.now(),
+      });
+      this.server.to(USER_ROOM(payload.toUserId)).emit('call:incoming', {
+        callId,
+        conversationId: payload.conversationId,
+        fromUserId: callerId,
+        mode,
+      });
+      client.emit('call:ringing', {
+        callId,
+        conversationId: payload.conversationId,
+        toUserId: payload.toUserId,
+        mode,
+      });
+    } catch {
+      // ignore validation errors
+    }
+  }
+
+  @SubscribeMessage('call:accept')
+  handleCallAccept(client: Socket, payload: { callId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call || call.calleeId !== userId) return;
+    call.status = 'active';
+    this.server.to(USER_ROOM(call.callerId)).emit('call:accepted', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      mode: call.mode,
+    });
+    client.emit('call:accepted', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      mode: call.mode,
+    });
+  }
+
+  @SubscribeMessage('call:reject')
+  handleCallReject(client: Socket, payload: { callId: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call || call.calleeId !== userId) return;
+    this.server.to(USER_ROOM(call.callerId)).emit('call:rejected', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+    });
+    client.emit('call:rejected', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+    });
+    this.activeCalls.delete(call.callId);
+  }
+
+  @SubscribeMessage('call:end')
+  handleCallEnd(client: Socket, payload: { callId: string; reason?: string }) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId) return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call) return;
+    if (call.callerId !== userId && call.calleeId !== userId) return;
+    const otherUserId =
+      call.callerId === userId ? call.calleeId : call.callerId;
+    const reason = payload.reason ?? 'ended';
+    this.server.to(USER_ROOM(otherUserId)).emit('call:ended', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      reason,
+    });
+    client.emit('call:ended', {
+      callId: call.callId,
+      conversationId: call.conversationId,
+      byUserId: userId,
+      reason,
+    });
+    this.activeCalls.delete(call.callId);
+  }
+
+  @SubscribeMessage('call:signal')
+  handleCallSignal(
+    client: Socket,
+    payload: {
+      callId: string;
+      toUserId: string;
+      signal: { type: string; sdp?: unknown; candidate?: unknown };
+    },
+  ) {
+    const userId = (client.data as { userId?: string }).userId;
+    if (!userId || !payload?.callId || !payload?.toUserId || !payload?.signal)
+      return;
+    const call = this.activeCalls.get(payload.callId);
+    if (!call) return;
+    const participants = [call.callerId, call.calleeId];
+    if (
+      !participants.includes(userId) ||
+      !participants.includes(payload.toUserId)
+    )
+      return;
+    this.server.to(USER_ROOM(payload.toUserId)).emit('call:signal', {
+      callId: payload.callId,
+      fromUserId: userId,
+      signal: payload.signal,
+    });
   }
 
   @SubscribeMessage('ping:request')
@@ -373,7 +596,12 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     },
   ) {
     const userId = (client.data as { userId?: string }).userId;
-    if (!userId || !payload?.channelId || !payload?.toUserId || !payload?.signal)
+    if (
+      !userId ||
+      !payload?.channelId ||
+      !payload?.toUserId ||
+      !payload?.signal
+    )
       return;
     const members = this.voiceChannelMembers.get(payload.channelId);
     if (!members || !members.has(userId) || !members.has(payload.toUserId))
@@ -383,6 +611,95 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       fromUserId: userId,
       signal: payload.signal,
     });
+  }
+
+  emitToUser(userId: string, event: string, payload: unknown) {
+    this.server.to(USER_ROOM(userId)).emit(event, payload);
+  }
+
+  emitFriendRequestNew(
+    receiverId: string,
+    payload: {
+      id: string;
+      createdAt: Date;
+      user: { id: string; username: string; avatarUrl: string | null };
+    },
+  ) {
+    this.emitToUser(receiverId, 'friend:request:new', payload);
+    this.emitToUser(receiverId, 'notification:new', {
+      type: 'friend:request:new',
+      payload,
+    });
+  }
+
+  emitFriendRequestResolved(
+    senderId: string,
+    receiverId: string,
+    payload: {
+      requestId: string;
+      status: 'ACCEPTED' | 'REJECTED';
+      sender: { id: string; username: string; avatarUrl: string | null };
+      receiver: { id: string; username: string; avatarUrl: string | null };
+    },
+  ) {
+    this.emitToUser(senderId, 'friend:request:resolved', payload);
+    this.emitToUser(receiverId, 'friend:request:resolved', payload);
+    this.emitToUser(senderId, 'notification:new', {
+      type: 'friend:request:resolved',
+      payload,
+    });
+  }
+
+  emitDmMessageNew(
+    targetUserIds: string[],
+    message: {
+      id: string;
+      conversationId: string;
+      authorId: string;
+      content: string;
+      createdAt: Date;
+      updatedAt: Date;
+      author?: { id: string; username: string; avatarUrl: string | null };
+    },
+  ) {
+    for (const userId of targetUserIds) {
+      this.emitToUser(userId, 'dm:message:new', message);
+    }
+    this.server
+      .to(DM_ROOM(message.conversationId))
+      .emit('dm:message:new', message);
+  }
+
+  emitDmConversationUpdated(
+    targetUserIds: string[],
+    payload: {
+      id: string;
+      lastMessageAt: Date;
+      participants: {
+        id: string;
+        username: string;
+        avatarUrl: string | null;
+      }[];
+      lastMessage: {
+        id: string;
+        conversationId: string;
+        authorId: string;
+        content: string;
+        createdAt: Date;
+        updatedAt: Date;
+        author?: { id: string; username: string; avatarUrl: string | null };
+      };
+    },
+  ) {
+    for (const userId of targetUserIds) {
+      this.emitToUser(userId, 'dm:conversation:updated', payload);
+      if (userId !== payload.lastMessage.authorId) {
+        this.emitToUser(userId, 'notification:new', {
+          type: 'dm:conversation:updated',
+          payload,
+        });
+      }
+    }
   }
 
   private broadcastPresence(userId: string, online: boolean) {
@@ -404,7 +721,13 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private async getVoiceMembersWithProfile(
     members: Map<
       string,
-      { isMuted: boolean; isDeafened: boolean; isSpeaking: boolean; isScreenSharing: boolean; isCameraOn: boolean }
+      {
+        isMuted: boolean;
+        isDeafened: boolean;
+        isSpeaking: boolean;
+        isScreenSharing: boolean;
+        isCameraOn: boolean;
+      }
     >,
   ): Promise<
     {

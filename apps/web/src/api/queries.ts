@@ -4,8 +4,21 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import type { AuthResponse, Message, MessagesResponse, ServerMember, User } from './types';
+import type {
+  AuthResponse,
+  DmConversation,
+  DmMessage,
+  DmMessagesResponse,
+  Friend,
+  FriendRequestsResponse,
+  FriendUser,
+  Message,
+  MessagesResponse,
+  ServerMember,
+  User,
+} from './types';
 import { apiFetch, clearToken, setToken } from './client';
+import { useSocketStore } from '@/store/use-socket-store';
 
 // Auth
 export function useMe() {
@@ -251,6 +264,155 @@ export function useSendMessage(channelId: string | undefined) {
           pages: [{ ...first, items: [message, ...first.items] }, ...rest],
         };
       });
+    },
+  });
+}
+
+// Users
+export function useUserSearch(q: string, enabled = true) {
+  return useQuery({
+    queryKey: ['users', 'search', q],
+    queryFn: () =>
+      apiFetch<FriendUser[]>(`/users/search?q=${encodeURIComponent(q)}`),
+    enabled: enabled && q.trim().length > 0,
+  });
+}
+
+// Friends
+export function useFriends() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
+  return useQuery({
+    queryKey: ['friends'],
+    queryFn: () => apiFetch<Friend[]>('/friends'),
+    refetchInterval: isSocketConnected ? 10 * 60_000 : 30_000,
+  });
+}
+
+export function useFriendRequests() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
+  return useQuery({
+    queryKey: ['friends', 'requests'],
+    queryFn: () => apiFetch<FriendRequestsResponse>('/friends/requests'),
+    refetchInterval: isSocketConnected ? 5 * 60_000 : 15_000,
+  });
+}
+
+export function useSendFriendRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (targetUserId: string) =>
+      apiFetch<{
+        accepted: boolean;
+        requestId?: string;
+        alreadyPending?: boolean;
+        autoAccepted?: boolean;
+      }>('/friends/requests', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['friends'] });
+      qc.invalidateQueries({ queryKey: ['friends', 'requests'] });
+    },
+  });
+}
+
+export function useAcceptFriendRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (requestId: string) =>
+      apiFetch<{ success: true }>(`/friends/requests/${requestId}/accept`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['friends'] });
+      qc.invalidateQueries({ queryKey: ['friends', 'requests'] });
+    },
+  });
+}
+
+export function useRejectFriendRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (requestId: string) =>
+      apiFetch<{ success: true }>(`/friends/requests/${requestId}/reject`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['friends', 'requests'] });
+    },
+  });
+}
+
+// DMs
+export function useDmConversations() {
+  const isSocketConnected = useSocketStore((s) => s.isConnected);
+  return useQuery({
+    queryKey: ['dms'],
+    queryFn: () => apiFetch<DmConversation[]>('/dms'),
+    refetchInterval: isSocketConnected ? 5 * 60_000 : 10_000,
+  });
+}
+
+export function useOpenDmConversation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) =>
+      apiFetch<DmConversation>('/dms/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ userId }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['dms'] });
+    },
+  });
+}
+
+export function useDmMessages(
+  conversationId: string | undefined,
+  options: { limit?: number } = {},
+  enabled = true,
+) {
+  const { limit = 50 } = options;
+  return useInfiniteQuery({
+    queryKey: ['dms', conversationId, 'messages', limit],
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      if (pageParam) params.set('cursor', pageParam);
+      const q = params.toString();
+      return apiFetch<DmMessagesResponse>(`/dms/${conversationId}/messages?${q}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.nextCursor : undefined),
+    initialPageParam: undefined as string | undefined,
+    enabled: Boolean(conversationId && enabled),
+  });
+}
+
+export function useSendDmMessage(conversationId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ content }: { content: string }) =>
+      apiFetch<DmMessage>(`/dms/${conversationId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ content }),
+      }),
+    onSuccess: (message) => {
+      if (!conversationId) return;
+      const key = ['dms', conversationId, 'messages', 50] as const;
+      queryClient.setQueryData<
+        import('@tanstack/react-query').InfiniteData<DmMessagesResponse>
+      >(key, (data) => {
+        if (!data?.pages?.length) return data;
+        const [first, ...rest] = data.pages;
+        const exists = first.items.some((m) => m.id === message.id);
+        if (exists) return data;
+        return {
+          ...data,
+          pages: [{ ...first, items: [message, ...first.items] }, ...rest],
+        };
+      });
+      queryClient.invalidateQueries({ queryKey: ['dms'] });
     },
   });
 }

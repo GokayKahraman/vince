@@ -24,6 +24,8 @@ interface SocketState {
   isConnected: boolean;
   typingByChannel: TypingState;
   voiceStateByChannel: VoiceStateByChannel;
+  incomingFriendRequestCount: number;
+  dmUnreadByConversation: Record<string, number>;
   connect: (token: string) => void;
   disconnect: () => void;
   leaveChannel: (channelId: string) => void;
@@ -34,6 +36,11 @@ interface SocketState {
   clearTyping: (channelId: string) => void;
   getTypingCount: (channelId: string) => number;
   getVoiceMembers: (channelId: string) => VoiceChannelMember[];
+  setIncomingFriendRequestCount: (count: number) => void;
+  incrementIncomingFriendRequestCount: () => void;
+  decrementIncomingFriendRequestCount: () => void;
+  incrementDmUnread: (conversationId: string) => void;
+  resetDmUnread: (conversationId: string) => void;
 }
 
 function setupVoiceListeners(
@@ -197,6 +204,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   isConnected: false,
   typingByChannel: {},
   voiceStateByChannel: {},
+  incomingFriendRequestCount: 0,
+  dmUnreadByConversation: {},
 
   connect: (token: string) => {
     const { socket } = get();
@@ -215,7 +224,14 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   disconnect: () => {
     const { socket } = get();
     socket?.disconnect();
-    set({ socket: null, isConnected: false, typingByChannel: {}, voiceStateByChannel: {} });
+    set({
+      socket: null,
+      isConnected: false,
+      typingByChannel: {},
+      voiceStateByChannel: {},
+      incomingFriendRequestCount: 0,
+      dmUnreadByConversation: {},
+    });
   },
 
   leaveChannel: (channelId: string) => {
@@ -280,5 +296,45 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
   getVoiceMembers: (channelId: string) => {
     return get().voiceStateByChannel[channelId] ?? [];
+  },
+
+  setIncomingFriendRequestCount: (count: number) => {
+    set({ incomingFriendRequestCount: Math.max(0, count) });
+  },
+
+  incrementIncomingFriendRequestCount: () => {
+    set((state) => ({
+      incomingFriendRequestCount: state.incomingFriendRequestCount + 1,
+    }));
+  },
+
+  decrementIncomingFriendRequestCount: () => {
+    set((state) => ({
+      incomingFriendRequestCount: Math.max(0, state.incomingFriendRequestCount - 1),
+    }));
+  },
+
+  incrementDmUnread: (conversationId: string) => {
+    if (!conversationId) return;
+    set((state) => ({
+      dmUnreadByConversation: {
+        ...state.dmUnreadByConversation,
+        [conversationId]: (state.dmUnreadByConversation[conversationId] ?? 0) + 1,
+      },
+    }));
+  },
+
+  resetDmUnread: (conversationId: string) => {
+    if (!conversationId) return;
+    set((state) => {
+      const current = state.dmUnreadByConversation[conversationId] ?? 0;
+      if (current === 0) return state;
+      return {
+        dmUnreadByConversation: {
+          ...state.dmUnreadByConversation,
+          [conversationId]: 0,
+        },
+      };
+    });
   },
 }));

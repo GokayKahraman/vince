@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useChannels, useMe } from '@/api/queries';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useChannels, useDmConversations, useFriends, useMe, useOpenDmConversation, useSendFriendRequest } from '@/api/queries';
 import { useAppStore } from '@/store/use-app-store';
 import { useSocketStore } from '@/store/use-socket-store';
 import { useVoiceUiStore } from '@/store/use-voice-ui-store';
@@ -12,11 +12,13 @@ import { InviteModal } from './InviteModal';
 import { VoiceControls } from './VoiceControls';
 import { StreamPreviewTooltip } from './StreamPreviewTooltip';
 import { UserContextMenu, type ContextMenuUser } from './UserContextMenu';
+import { UserProfileModal } from './UserProfileModal';
 import { useScreenShareStreamStore } from '@/store/use-screen-share-stream-store';
 import { useUserVolumeStore } from '@/store/use-user-volume-store';
 
 export function ChannelList() {
   const { serverId } = useParams<{ serverId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
@@ -32,9 +34,19 @@ export function ChannelList() {
     user: ContextMenuUser;
     position: { x: number; y: number };
   } | null>(null);
+  const [profileUser, setProfileUser] = useState<ContextMenuUser | null>(null);
   const setUserVolume = useUserVolumeStore((s) => s.setUserVolume);
+  const localVolumes = useUserVolumeStore((s) => s.volumes);
+  const hiddenVideos = useUserVolumeStore((s) => s.hiddenVideos);
+  const setLocalMute = useUserVolumeStore((s) => s.setLocalMute);
+  const setRemoteVideoHidden = useUserVolumeStore((s) => s.setRemoteVideoHidden);
+  const sendFriendRequest = useSendFriendRequest();
+  const openDmConversation = useOpenDmConversation();
+  const { data: dmConversations = [] } = useDmConversations();
+  const { data: friends = [] } = useFriends();
   const { data: me } = useMe();
   const myUserId = me?.user?.id;
+  const friendIds = useMemo(() => new Set(friends.map((friend) => friend.id)), [friends]);
   const selectedServerId = useAppStore((s) => s.selectedServerId);
   const selectedChannelId = useAppStore((s) => s.selectedChannelId);
   const setSelectedChannel = useAppStore((s) => s.setSelectedChannel);
@@ -44,16 +56,85 @@ export function ChannelList() {
   const subscribeToServer = useSocketStore((s) => s.subscribeToServer);
   const isSocketConnected = useSocketStore((s) => s.isConnected);
   const voiceStateByChannel = useSocketStore((s) => s.voiceStateByChannel);
+  const incomingFriendRequestCount = useSocketStore((s) => s.incomingFriendRequestCount);
+  const dmUnreadByConversation = useSocketStore((s) => s.dmUnreadByConversation);
   const { data: channels, isLoading } = useChannels(
     selectedServerId ?? undefined,
     Boolean(selectedServerId),
   );
+  const isHomeMode = location.pathname.startsWith('/channels/@me');
 
   useEffect(() => {
     if (selectedServerId && isSocketConnected) {
       subscribeToServer(selectedServerId);
     }
   }, [selectedServerId, isSocketConnected, subscribeToServer]);
+
+  if (isHomeMode) {
+    return (
+      <div className="flex w-60 flex-col border-r border-sidebar-border bg-sidebar">
+        <div className="border-b border-sidebar-border px-4 py-3">
+          <h2 className="text-sm font-semibold">Arkadaslar ve DM</h2>
+        </div>
+        <nav className="flex-1 overflow-y-auto p-2">
+          <button
+            type="button"
+            onClick={() => navigate('/channels/@me/friends')}
+            className={`mb-2 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition ${
+              location.pathname === '/channels/@me/friends' || location.pathname === '/channels/@me'
+                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                : 'text-sidebar-foreground hover:bg-sidebar-accent/50'
+            }`}
+          >
+            <User className="h-4 w-4 shrink-0" />
+            <span>Arkadaslar</span>
+            {incomingFriendRequestCount > 0 && (
+              <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                {incomingFriendRequestCount}
+              </span>
+            )}
+          </button>
+          <p className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Direkt Mesajlar
+          </p>
+          {dmConversations.length === 0 ? (
+            <p className="px-2 py-1 text-sm text-muted-foreground">Henuz DM yok.</p>
+          ) : (
+            dmConversations.map((conversation) => (
+              <button
+                key={conversation.id}
+                type="button"
+                onClick={() => navigate(`/channels/@me/dm/${conversation.id}`)}
+                className={`mt-0.5 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition ${
+                  location.pathname === `/channels/@me/dm/${conversation.id}`
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground hover:bg-sidebar-accent/50'
+                }`}
+              >
+                {conversation.peer?.avatarUrl ? (
+                  <img
+                    src={conversation.peer.avatarUrl}
+                    alt=""
+                    className="h-6 w-6 shrink-0 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
+                    <User className="h-3.5 w-3.5 text-muted-foreground" />
+                  </div>
+                )}
+                <span className="truncate">{conversation.peer?.username ?? 'DM'}</span>
+                {(dmUnreadByConversation[conversation.id] ?? 0) > 0 && (
+                  <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {dmUnreadByConversation[conversation.id]}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </nav>
+      </div>
+    );
+  }
 
   if (!selectedServerId) {
     return (
@@ -127,6 +208,7 @@ export function ChannelList() {
                       userId: m.userId,
                       username: m.username,
                       avatarUrl: m.avatarUrl,
+                      online: true,
                       isMuted: m.isMuted,
                       isDeafened: m.isDeafened,
                     },
@@ -169,11 +251,11 @@ export function ChannelList() {
                   />
                 ) : (
                   <div
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted ${
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted ${
                       m.isSpeaking ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-sidebar' : ''
                     }`}
                   >
-                    <User className="h-2.5 w-2.5" />
+                    <User className="h-6 w-6" />
                   </div>
                 )}
                 <span className="truncate">{m.username}</span>
@@ -274,10 +356,72 @@ export function ChannelList() {
           user={contextMenu.user}
           position={contextMenu.position}
           isSelf={contextMenu.user.userId === myUserId}
+          canCall={friendIds.has(contextMenu.user.userId)}
+          showAddFriend={!friendIds.has(contextMenu.user.userId)}
+          isLocallyMuted={(localVolumes[contextMenu.user.userId] ?? 1) === 0}
+          isRemoteVideoHidden={hiddenVideos[contextMenu.user.userId] ?? false}
           onClose={() => setContextMenu(null)}
           onVolumeChange={setUserVolume}
+          onOpenProfile={() => setProfileUser(contextMenu.user)}
+          onToggleLocalMute={(next) => setLocalMute(contextMenu.user.userId, next)}
+          onToggleRemoteVideoHidden={(next) =>
+            setRemoteVideoHidden(contextMenu.user.userId, next)
+          }
+          onSendMessage={() => {
+            openDmConversation.mutate(contextMenu.user.userId, {
+              onSuccess: (conversation) => {
+                setContextMenu(null);
+                navigate(`/channels/@me/dm/${conversation.id}`);
+              },
+            });
+          }}
+          onCall={(mode) => {
+            openDmConversation.mutate(contextMenu.user.userId, {
+              onSuccess: (conversation) => {
+                setContextMenu(null);
+                navigate(`/channels/@me/dm/${conversation.id}?call=${mode}`);
+              },
+            });
+          }}
+          onAddFriend={() => {
+            sendFriendRequest.mutate(contextMenu.user.userId, {
+              onSuccess: () => setContextMenu(null),
+            });
+          }}
         />
       )}
+      <UserProfileModal
+        open={Boolean(profileUser)}
+        user={profileUser}
+        showActions={Boolean(profileUser && profileUser.userId !== myUserId)}
+        canCall={profileUser ? friendIds.has(profileUser.userId) : false}
+        showAddFriend={profileUser ? !friendIds.has(profileUser.userId) : false}
+        onClose={() => setProfileUser(null)}
+        onSendMessage={() => {
+          if (!profileUser) return;
+          openDmConversation.mutate(profileUser.userId, {
+            onSuccess: (conversation) => {
+              setProfileUser(null);
+              navigate(`/channels/@me/dm/${conversation.id}`);
+            },
+          });
+        }}
+        onCall={(mode) => {
+          if (!profileUser || !friendIds.has(profileUser.userId)) return;
+          openDmConversation.mutate(profileUser.userId, {
+            onSuccess: (conversation) => {
+              setProfileUser(null);
+              navigate(`/channels/@me/dm/${conversation.id}?call=${mode}`);
+            },
+          });
+        }}
+        onAddFriend={() => {
+          if (!profileUser) return;
+          sendFriendRequest.mutate(profileUser.userId, {
+            onSuccess: () => setProfileUser(null),
+          });
+        }}
+      />
       {hoveredStreamer &&
         createPortal(
           <StreamPreviewTooltip
