@@ -78,7 +78,6 @@ export function AddFriendModal({ open, onClose }: AddFriendModalProps) {
                       )}
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium">{user.username}</p>
-                        <p className="truncate text-xs text-muted-foreground">{user.email}</p>
                       </div>
                     </div>
 

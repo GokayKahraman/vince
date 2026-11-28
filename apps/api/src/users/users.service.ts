@@ -12,16 +12,17 @@ export class UsersService {
     return this.prisma.user.findMany({
       where: {
         id: { not: currentUserId },
+        // Email only matches exactly, so other users' addresses can't be
+        // discovered by substring search, and it is never returned.
         OR: [
           { username: { contains: query, mode: 'insensitive' } },
-          { email: { contains: query, mode: 'insensitive' } },
+          { email: { equals: query, mode: 'insensitive' } },
         ],
       },
       select: {
         id: true,
         username: true,
         avatarUrl: true,
-        email: true,
       },
       take: 20,
       orderBy: { username: 'asc' },

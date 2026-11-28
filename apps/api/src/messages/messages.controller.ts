@@ -15,7 +15,8 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { randomUUID } from 'crypto';
-import { extname, join } from 'path';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 import { AuthUser } from '../auth/auth-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateMessageDto } from './dto/create-message.dto';
@@ -24,8 +25,27 @@ import { MessagesService } from './messages.service';
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 const MAX_FILES = 10;
-const ALLOWED_MIME_PATTERN =
-  /^(image|video|audio)\/.+|application\/pdf|text\/plain$/;
+
+// The stored file extension is derived from this allowlist, never from the
+// client-supplied file name, so a file can't be served back as HTML/SVG/JS.
+const MIME_EXTENSIONS: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/avif': '.avif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'video/ogg': '.ogv',
+  'audio/mpeg': '.mp3',
+  'audio/ogg': '.ogg',
+  'audio/wav': '.wav',
+  'audio/webm': '.weba',
+  'audio/mp4': '.m4a',
+  'application/pdf': '.pdf',
+  'text/plain': '.txt',
+};
 
 const uploadsDir = join(__dirname, '..', '..', '..', 'uploads');
 
@@ -53,13 +73,13 @@ export class MessagesController {
       storage: diskStorage({
         destination: uploadsDir,
         filename: (_req, file, cb) => {
-          const ext = extname(file.originalname) || '';
+          const ext = MIME_EXTENSIONS[file.mimetype] ?? '.bin';
           cb(null, `${randomUUID()}${ext}`);
         },
       }),
       limits: { fileSize: MAX_FILE_SIZE },
       fileFilter: (_req, file, cb) => {
-        if (!ALLOWED_MIME_PATTERN.test(file.mimetype)) {
+        if (!Object.hasOwn(MIME_EXTENSIONS, file.mimetype)) {
           return cb(
             new BadRequestException(
               `Unsupported file type: ${file.mimetype}`,
@@ -71,19 +91,33 @@ export class MessagesController {
       },
     }),
   )
-  create(
+  async create(
     @Param('channelId') channelId: string,
     @AuthUser() user: { id: string },
     @Body() dto: CreateMessageDto,
     @UploadedFiles() files?: Express.Multer.File[],
   ) {
-    const content = dto.content?.trim() ?? '';
-    if (!content && (!files || files.length === 0)) {
-      throw new BadRequestException(
-        'Message must have content or at least one attachment',
+    try {
+      const content = dto.content?.trim() ?? '';
+      if (!content && (!files || files.length === 0)) {
+        throw new BadRequestException(
+          'Message must have content or at least one attachment',
+        );
+      }
+      return await this.messagesService.create(
+        channelId,
+        user.id,
+        content,
+        files,
       );
+    } catch (err) {
+      // Multer writes files before the membership check runs; don't leave
+      // them on disk when the message is rejected.
+      await Promise.all(
+        (files ?? []).map((f) => unlink(f.path).catch(() => undefined)),
+      );
+      throw err;
     }
-    return this.messagesService.create(channelId, user.id, content, files);
   }
 
   @Patch('messages/:id')
